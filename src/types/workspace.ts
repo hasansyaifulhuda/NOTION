@@ -6,6 +6,8 @@ export type ReadStatus = "none" | "reading" | "done";
 
 export type PageFont = "sans" | "serif" | "mono";
 
+export type PageFontSize = "sm" | "md" | "lg";
+
 export type SubpageViewMode = "document" | "kanban" | "table" | "calendar";
 
 export type KanbanStatus = "todo" | "doing" | "done";
@@ -215,6 +217,7 @@ export interface PageMark {
   sticky_note: string;
   local_highlights: LocalHighlight[];
   font_family: PageFont;
+  font_size?: PageFontSize;
   full_width: boolean;
   small_text: boolean;
   updated_at: string;

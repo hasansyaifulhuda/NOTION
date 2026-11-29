@@ -7,10 +7,15 @@ import {
   Copy,
   Cpu,
   ListOrdered,
+  Maximize2,
   Network,
+  RotateCcw,
   SquareTerminal,
   Terminal,
   WrapText,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { renderMermaidSvg } from "@/lib/mermaidRender";
 import { highlightCodeLine, TOKEN_COLOR_CLASS } from "@/lib/syntaxHighlight";
@@ -206,13 +211,18 @@ export function HighlightedCodeSurface({
 function MermaidDiagramPreview({ code }: { code: string }) {
   const uniqueId = useId().replace(/:/g, "");
   const containerRef = useRef<HTMLDivElement>(null);
+  const fullscreenRef = useRef<HTMLDivElement>(null);
+  const [svgMarkup, setSvgMarkup] = useState<string>("");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
     let cancelled = false;
     const source = code.trim();
     if (!source) {
       if (containerRef.current) containerRef.current.innerHTML = "";
+      setSvgMarkup("");
       setErrorText(null);
       return;
     }
@@ -221,10 +231,12 @@ function MermaidDiagramPreview({ code }: { code: string }) {
       try {
         const svg = await renderMermaidSvg(
           `mmd-${uniqueId}-${Date.now()}`,
-          source
+          source,
+          "dark"
         );
-        if (!cancelled && containerRef.current) {
-          containerRef.current.innerHTML = svg;
+        if (!cancelled) {
+          if (containerRef.current) containerRef.current.innerHTML = svg;
+          setSvgMarkup(svg);
           setErrorText(null);
         }
       } catch (error) {
@@ -243,17 +255,148 @@ function MermaidDiagramPreview({ code }: { code: string }) {
     };
   }, [code, uniqueId]);
 
+  useEffect(() => {
+    if (!fullscreenOpen) {
+      setZoom(1);
+      return;
+    }
+    if (fullscreenRef.current && svgMarkup) {
+      fullscreenRef.current.innerHTML = svgMarkup;
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setFullscreenOpen(false);
+      else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100));
+      } else if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100));
+      } else if (e.key === "0") {
+        e.preventDefault();
+        setZoom(1);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreenOpen, svgMarkup]);
+
   return (
-    <div className="flex min-h-[240px] items-center overflow-x-auto bg-[#18181b] p-6 text-[#f3f4f6]">
-      {errorText ? (
-        <p className="mx-auto font-code text-xs text-rose-400">{errorText}</p>
-      ) : (
+    <>
+      <div className="group/mmd relative flex min-h-[240px] items-center overflow-x-auto bg-[#18181b] p-6 text-[#f3f4f6]">
+        {svgMarkup && !errorText && (
+          <button
+            type="button"
+            onClick={() => setFullscreenOpen(true)}
+            aria-label="Buka pratinjau penuh diagram Mermaid"
+            title="Pratinjau Layar Penuh"
+            className="print-hidden absolute right-2.5 top-2.5 z-10 inline-flex h-7 items-center gap-1 rounded-[5px] border border-white/15 bg-black/55 px-2 text-[11px] font-medium text-white/90 opacity-85 backdrop-blur-sm transition-opacity hover:bg-white/20 group-hover/mmd:opacity-100"
+          >
+            <Maximize2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+            <span className="hidden sm:inline">Perbesar</span>
+          </button>
+        )}
+        {errorText ? (
+          <p className="mx-auto font-code text-xs text-rose-400">{errorText}</p>
+        ) : (
+          <div
+            ref={containerRef}
+            onClick={() => {
+              if (svgMarkup) setFullscreenOpen(true);
+            }}
+            title={svgMarkup ? "Klik untuk pratinjau layar penuh" : undefined}
+            className={`shanz-mermaid mx-auto min-w-fit [&_svg]:h-auto [&_svg]:max-w-none ${
+              svgMarkup ? "cursor-zoom-in" : ""
+            }`}
+          />
+        )}
+      </div>
+
+      {fullscreenOpen && svgMarkup && (
         <div
-          ref={containerRef}
-          className="shanz-mermaid mx-auto min-w-fit [&_svg]:h-auto [&_svg]:max-w-none"
-        />
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pratinjau penuh diagram Mermaid"
+          onClick={() => setFullscreenOpen(false)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/88 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-x-3 top-3 z-20 flex items-center justify-between gap-2 sm:inset-x-5 sm:top-4"
+          >
+            <div className="flex items-center gap-1 rounded-full border border-white/15 bg-black/60 p-1 text-white backdrop-blur-md">
+              <button
+                type="button"
+                disabled={zoom <= 0.5}
+                onClick={() =>
+                  setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))
+                }
+                aria-label="Perkecil diagram"
+                title="Perkecil (-)"
+                className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-35"
+              >
+                <ZoomOut className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                aria-label="Reset zoom diagram ke 100%"
+                title="Reset zoom (0)"
+                className="min-w-[48px] rounded-full px-2 py-1 font-code text-xs hover:bg-white/15"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                disabled={zoom >= 3}
+                onClick={() =>
+                  setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))
+                }
+                aria-label="Perbesar diagram"
+                title="Perbesar (+)"
+                className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-35"
+              >
+                <ZoomIn className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              {zoom !== 1 && (
+                <button
+                  type="button"
+                  onClick={() => setZoom(1)}
+                  aria-label="Reset ukuran diagram"
+                  title="Reset zoom"
+                  className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/15"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setFullscreenOpen(false)}
+              aria-label="Tutup pratinjau penuh diagram"
+              title="Tutup (Esc)"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white backdrop-blur-md hover:bg-white/20"
+            >
+              <X className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[84dvh] max-w-[94vw] items-center justify-center overflow-auto rounded-[12px] border border-white/10 bg-[#18181b] p-8 shadow-2xl"
+          >
+            <div
+              ref={fullscreenRef}
+              style={{
+                transform: `scale(${zoom})`,
+                transformOrigin: "center center",
+              }}
+              className="shanz-mermaid min-w-fit transition-transform duration-150 [&_svg]:h-auto [&_svg]:max-w-none"
+            />
+          </div>
+        </div>
       )}
-    </div>
+    </>
   );
 }
 

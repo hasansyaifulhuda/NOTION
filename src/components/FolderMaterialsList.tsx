@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronRight,
   MoreHorizontal,
+  PanelRight,
   Pencil,
   Trash2,
 } from "lucide-react";
@@ -27,6 +28,7 @@ interface FolderMaterialsListProps {
   role: AccessRole;
   pageMarks?: Record<string, PageMark>;
   onSelectPage: (pageId: string) => void;
+  onSidePeek?: (page: WorkspacePage) => void;
   onEditMaterial: (page: WorkspacePage) => void;
   onMoveMaterial: (
     groupItems: WorkspacePage[],
@@ -171,6 +173,7 @@ const MaterialRow = memo(function MaterialRow({
   role,
   readStatus,
   onSelectPage,
+  onSidePeek,
   onEditMaterial,
   onMoveMaterial,
   onDeleteMaterial,
@@ -181,6 +184,7 @@ const MaterialRow = memo(function MaterialRow({
   role: AccessRole;
   readStatus: PageMark["read_status"];
   onSelectPage: (pageId: string) => void;
+  onSidePeek?: (page: WorkspacePage) => void;
   onEditMaterial: (page: WorkspacePage) => void;
   onMoveMaterial: (
     groupItems: WorkspacePage[],
@@ -238,8 +242,24 @@ const MaterialRow = memo(function MaterialRow({
           )}
         </button>
 
-        {role === "admin" && (
-          <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onSidePeek && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSidePeek(item);
+              }}
+              aria-label={`Buka pratinjau samping ${item.title}`}
+              title="Pratinjau cepat (Side Peek)"
+              className="hidden h-7 shrink-0 items-center gap-1 rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium tracking-wide text-[var(--text-secondary)] opacity-0 transition-opacity hover:border-[var(--accent)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100 md:inline-flex"
+            >
+              <PanelRight className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+              <span>OPEN</span>
+            </button>
+          )}
+
+          {role === "admin" && (
             <MaterialRowMenu
               item={item}
               canMoveUp={index > 0}
@@ -249,8 +269,8 @@ const MaterialRow = memo(function MaterialRow({
               onMoveDown={() => onMoveMaterial(rows, index, "down")}
               onDelete={() => onDeleteMaterial(item)}
             />
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </li>
   );
@@ -262,6 +282,7 @@ export function FolderMaterialsList({
   role,
   pageMarks,
   onSelectPage,
+  onSidePeek,
   onEditMaterial,
   onMoveMaterial,
   onDeleteMaterial,
@@ -292,6 +313,7 @@ export function FolderMaterialsList({
               role={role}
               readStatus={readStatus}
               onSelectPage={onSelectPage}
+              onSidePeek={onSidePeek}
               onEditMaterial={onEditMaterial}
               onMoveMaterial={onMoveMaterial}
               onDeleteMaterial={onDeleteMaterial}

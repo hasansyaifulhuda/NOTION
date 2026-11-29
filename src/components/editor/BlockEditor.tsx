@@ -512,13 +512,29 @@ export function BlockEditor({
       onNotify?.("Seluruh blok di halaman ini telah dikosongkan.");
     }
 
+    function onInsertCustomBlock(event: Event) {
+      const customBlock = (event as CustomEvent<{ block?: EditorBlock }>).detail?.block;
+      if (!customBlock) return;
+      const current = blocksRef.current;
+      const isSingleEmptyParagraph =
+        current.length === 1 &&
+        current[0]?.type === "paragraph" &&
+        !(current[0]?.text ?? "").trim();
+      const next = isSingleEmptyParagraph ? [customBlock] : [...current, customBlock];
+      commitBlocks(next);
+      setEditingBlockId(null);
+      onNotify?.("Hasil perhitungan berhasil disisipkan ke halaman aktif.");
+    }
+
     window.addEventListener("shanz:add-editor-block", onAddBlock);
     window.addEventListener("shanz:insert-showcase-blocks", onInsertShowcase);
     window.addEventListener("shanz:clear-editor-blocks", onClearAllBlocks);
+    window.addEventListener("shanz:insert-custom-block", onInsertCustomBlock);
     return () => {
       window.removeEventListener("shanz:add-editor-block", onAddBlock);
       window.removeEventListener("shanz:insert-showcase-blocks", onInsertShowcase);
       window.removeEventListener("shanz:clear-editor-blocks", onClearAllBlocks);
+      window.removeEventListener("shanz:insert-custom-block", onInsertCustomBlock);
     };
   }, [isAdmin, insertBlockFromCatalog, commitBlocks, onNotify]);
 

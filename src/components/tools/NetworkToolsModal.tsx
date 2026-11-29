@@ -5,9 +5,11 @@ import {
   Binary,
   Check,
   Copy,
+  FilePlus2,
   Gauge,
   Info,
   Network,
+  Table2,
   Wrench,
   X,
 } from "lucide-react";
@@ -22,9 +24,13 @@ import {
   calculateIpv4Subnet,
   calculateIpv6Subnet,
 } from "@/lib/subnetting";
+import type { EditorBlock } from "@/types/workspace";
 
 interface NetworkToolsModalProps {
   open: boolean;
+  canInsertToPage?: boolean;
+  activePageTitle?: string;
+  onInsertBlock?: (block: EditorBlock) => void;
   onClose: () => void;
 }
 
@@ -47,7 +53,13 @@ const RADIX_MODES: Array<{ value: BaseInputMode; label: string; placeholder: str
   { value: "dotted", label: "Oktet IPv4 / Mask", placeholder: "255.255.255.192", sample: "255.255.255.192" },
 ];
 
-export function NetworkToolsModal({ open, onClose }: NetworkToolsModalProps) {
+export function NetworkToolsModal({
+  open,
+  canInsertToPage = false,
+  activePageTitle,
+  onInsertBlock,
+  onClose,
+}: NetworkToolsModalProps) {
   const [activeTab, setActiveTab] = useState<ToolTabId>("subnetting");
   const [copiedRow, setCopiedRow] = useState<string | null>(null);
 
@@ -173,7 +185,7 @@ export function NetworkToolsModal({ open, onClose }: NetworkToolsModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Tools Jaringan Shanz Workspace"
+      aria-label="Tools Jaringan CLOUDNOTE"
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:p-4"
     >
@@ -320,6 +332,72 @@ export function NetworkToolsModal({ open, onClose }: NetworkToolsModalProps) {
               </div>
 
               {renderResultTable(subnetResult)}
+
+              {canInsertToPage && onInsertBlock && subnetResult.ok && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[var(--text-primary)]">
+                      Sisipkan Hasil ke Halaman Aktif
+                    </p>
+                    {activePageTitle && (
+                      <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                        Target: {activePageTitle}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const inputLabel =
+                          ipVersion === "ipv4" ? ipv4Input.trim() : ipv6Input.trim();
+                        const block: EditorBlock = {
+                          id: crypto.randomUUID(),
+                          type: "table",
+                          rows: [
+                            [
+                              `Perhitungan Subnetting (${ipVersion.toUpperCase()})`,
+                              inputLabel,
+                            ],
+                            ...subnetResult.rows.map((r) => [r.label, r.value]),
+                          ],
+                          colWidths: [40, 60],
+                          tableScale: 100,
+                          tableLayoutMode: "autoFit",
+                        };
+                        onInsertBlock(block);
+                        onClose();
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-contrast)] transition-colors hover:bg-[var(--accent-hover)]"
+                    >
+                      <Table2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Sisipkan Tabel</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const inputLabel =
+                          ipVersion === "ipv4" ? ipv4Input.trim() : ipv6Input.trim();
+                        const lines = subnetResult.rows.map(
+                          (r) => `- **${r.label}**: \`${r.value}\``
+                        );
+                        const block: EditorBlock = {
+                          id: crypto.randomUUID(),
+                          type: "callout",
+                          calloutTheme: "info",
+                          text: `**Hasil Subnetting ${ipVersion.toUpperCase()} (${inputLabel})**\n${lines.join("\n")}`,
+                        };
+                        onInsertBlock(block);
+                        onClose();
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Sisipkan Callout</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
 

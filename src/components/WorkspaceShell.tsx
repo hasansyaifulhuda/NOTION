@@ -23,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  StickyNote,
   Sun,
   Trash2,
   WifiOff,
@@ -57,8 +58,10 @@ import {
 } from "@/lib/storage/supabase";
 import type {
   AccessRole,
+  EditorBlock,
   FolderContentSection,
   PageFont,
+  PageFontSize,
   PageMark,
   ReadStatus,
   ThemeMode,
@@ -79,6 +82,7 @@ import {
   isSectionPage,
   mergePageDocMeta,
   parseBlocksFromPage,
+  serializeBlocksToDoc,
 } from "@/lib/blocks";
 import { buildJsonBackup, downloadTextFile } from "@/lib/storage/gdrive";
 import {
@@ -146,6 +150,10 @@ const SidePeekDrawer = dynamic(
   () => import("@/components/SidePeekDrawer").then((m) => m.SidePeekDrawer),
   { ssr: false }
 );
+const StickyNotePanel = dynamic(
+  () => import("@/components/StickyNotePanel").then((m) => m.StickyNotePanel),
+  { ssr: false }
+);
 const TrashModal = dynamic(
   () => import("@/components/TrashModal").then((m) => m.TrashModal),
   { ssr: false }
@@ -204,6 +212,8 @@ export function WorkspaceShell() {
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [toolsModalOpen, setToolsModalOpen] = useState(false);
+  const [stickyOpen, setStickyOpen] = useState(false);
+  const [globalStickyNote, setGlobalStickyNote] = useState("");
   const [sidePeekPage, setSidePeekPage] = useState<WorkspacePage | null>(null);
   const [addBlockMenuOpen, setAddBlockMenuOpen] = useState(false);
   const addBlockMenuRef = useRef<HTMLDivElement>(null);
@@ -533,13 +543,18 @@ export function WorkspaceShell() {
     let active = true;
 
     async function bootstrap() {
-      const [savedTheme, marks, authState] = await Promise.all([
+      const [savedTheme, savedQuickNote, marks, authState] = await Promise.all([
         getDevicePreference("theme"),
+        getDevicePreference("quick_sticky_note"),
         getAllPageMarks(),
         getCurrentAuthState(),
       ]);
 
       if (!active) return;
+
+      if (typeof savedQuickNote === "string") {
+        setGlobalStickyNote(savedQuickNote);
+      }
 
       const storedLocalTheme =
         typeof window !== "undefined"
@@ -1483,18 +1498,60 @@ export function WorkspaceShell() {
     );
   }
 
+  async function handleConvertStickyToNewPage(noteText: string) {
+    if (auth.role !== "admin" || isOffline) return;
+    const lines = noteText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const rawFirst = lines[0]?.replace(/^#+\s*/, "").slice(0, 80) || "Catatan Cepat";
+    const bodyLines = lines.length > 1 ? lines.slice(1) : lines;
+    const blocks: EditorBlock[] = bodyLines.map((line) => ({
+      id: crypto.randomUUID(),
+      type: "paragraph",
+      text: line,
+    }));
+    const parentId = activePage
+      ? activePageIsFolder
+        ? activePage.id
+        : activePage.parent_id
+      : null;
+    const isPublished = activePage ? activePage.is_published : homeTab === "public";
+    await persistAdminCreate({
+      id: crypto.randomUUID(),
+      parent_id: parentId,
+      slug: buildSlug(rawFirst),
+      title: rawFirst,
+      icon: "lucide:FileText",
+      cover_url: null,
+      content_md: bodyLines.join("\n\n"),
+      blocks: serializeBlocksToDoc(blocks),
+      position: pagesRef.current.length,
+      is_published: isPublished,
+      deleted_at: null,
+    });
+    setSyncMessage(`Catatan tempel dipindahkan ke halaman baru "${rawFirst}".`);
+  }
+
   const canvasFontClass =
     activeMark?.font_family === "serif"
       ? "font-editorial"
       : activeMark?.font_family === "mono"
         ? "font-code"
         : "";
+  const activeFontSize: PageFontSize =
+    activeMark?.font_size ?? (activeMark?.small_text ? "sm" : "md");
   const canvasWidthClass = activePage
     ? activeMark?.full_width
-      ? "md:max-w-3xl lg:max-w-4xl xl:max-w-5xl"
+      ? "md:max-w-[92vw] lg:max-w-6xl"
       : "md:max-w-2xl lg:max-w-3xl"
     : "md:max-w-2xl lg:max-w-4xl xl:max-w-5xl";
-  const canvasTextSizeClass = activeMark?.small_text ? "text-sm" : "text-base";
+  const canvasTextSizeClass =
+    activeFontSize === "sm"
+      ? "text-sm"
+      : activeFontSize === "lg"
+        ? "text-lg"
+        : "text-base";
 
   const canGoForward = navHistory.index < navHistory.stack.length - 1;
 
@@ -1897,6 +1954,29 @@ export function WorkspaceShell() {
               <span className="hidden sm:inline">Tools</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setStickyOpen((prev) => !prev)}
+              aria-pressed={stickyOpen}
+              aria-label="Buka Catatan Tempel Cepat"
+              title="Catatan Tempel Cepat (Auto-save)"
+              className={`relative flex min-h-[32px] min-w-[32px] items-center justify-center rounded-[6px] transition-colors sm:min-h-[36px] sm:min-w-[36px] ${
+                stickyOpen
+                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <StickyNote className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              {Boolean(
+                (activePage ? activeMark?.sticky_note : globalStickyNote)?.trim()
+              ) && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                />
+              )}
+            </button>
+
             {auth.role === "admin" && (
               <button
                 type="button"
@@ -2005,8 +2085,8 @@ export function WorkspaceShell() {
               role={auth.role}
               hasActivePage={Boolean(activePage && activeMark)}
               fontFamily={activeMark?.font_family ?? "sans"}
+              fontSize={activeFontSize}
               fullWidth={activeMark?.full_width ?? false}
-              smallText={activeMark?.small_text ?? false}
               focusMode={focusMode}
               isPinned={activeMark?.is_pinned}
               isLocked={isPageLocked}
@@ -2018,16 +2098,17 @@ export function WorkspaceShell() {
                 if (!activePage) return;
                 void updateMark(activePage.id, { font_family: font });
               }}
+              onChangeFontSize={(size: PageFontSize) => {
+                if (!activePage) return;
+                void updateMark(activePage.id, {
+                  font_size: size,
+                  small_text: size === "sm",
+                });
+              }}
               onToggleFullWidth={() => {
                 if (!activePage || !activeMark) return;
                 void updateMark(activePage.id, {
                   full_width: !activeMark.full_width,
-                });
-              }}
-              onToggleSmallText={() => {
-                if (!activePage || !activeMark) return;
-                void updateMark(activePage.id, {
-                  small_text: !activeMark.small_text,
                 });
               }}
               onToggleFocusMode={() => setFocusMode((prev) => !prev)}
@@ -2401,6 +2482,7 @@ export function WorkspaceShell() {
                 role={effectiveRole}
                 pageMarks={pageMarks}
                 onSelectPage={(id) => navigateToPage(id)}
+                onSidePeek={setSidePeekPage}
                 onEditMaterial={(mat) =>
                   setMaterialModal({ mode: "edit", page: mat })
                 }
@@ -2445,7 +2527,14 @@ export function WorkspaceShell() {
                       );
                       await updateMark(activePage.id, { local_highlights: next });
                     }}
-                    onSelectPageById={(id) => navigateToPage(id)}
+                    onSelectPageById={(id) => {
+                      const target = pagesById.get(id);
+                      if (target && !target.deleted_at) {
+                        setSidePeekPage(target);
+                      } else {
+                        navigateToPage(id);
+                      }
+                    }}
                     onRequestCreateSubpage={() =>
                       handleCreateMaterial(
                         activePage.parent_id ?? activePage.id,
@@ -2498,8 +2587,10 @@ export function WorkspaceShell() {
       {sidePeekPage && (
         <SidePeekDrawer
           page={sidePeekPage}
+          allPages={contentPages}
           childPages={sidePeekChildPages}
           onOpenFull={(id) => navigateToPage(id)}
+          onPeekPage={setSidePeekPage}
           onClose={() => setSidePeekPage(null)}
         />
       )}
@@ -2626,9 +2717,46 @@ export function WorkspaceShell() {
         />
       )}
 
+      {stickyOpen && (
+        <StickyNotePanel
+          open={stickyOpen}
+          storageKey={activePage ? activePage.id : "__home__"}
+          contextLabel={
+            activePage
+              ? `Catatan untuk: ${activePage.title}`
+              : "Catatan cepat global (Beranda)"
+          }
+          initialNote={
+            activePage ? activeMark?.sticky_note ?? "" : globalStickyNote
+          }
+          canConvertToPage={auth.role === "admin" && !isOffline}
+          onSaveNote={async (text) => {
+            if (activePage) {
+              await updateMark(activePage.id, { sticky_note: text });
+            } else {
+              setGlobalStickyNote(text);
+              await setDevicePreference("quick_sticky_note", text);
+            }
+          }}
+          onConvertToPage={handleConvertStickyToNewPage}
+          onClose={() => setStickyOpen(false)}
+        />
+      )}
+
       {toolsModalOpen && (
         <NetworkToolsModal
           open={toolsModalOpen}
+          canInsertToPage={
+            effectiveRole === "admin" && Boolean(activePage && !activePageIsFolder)
+          }
+          activePageTitle={activePage?.title}
+          onInsertBlock={(block) => {
+            window.dispatchEvent(
+              new CustomEvent("shanz:insert-custom-block", {
+                detail: { block },
+              })
+            );
+          }}
           onClose={() => setToolsModalOpen(false)}
         />
       )}

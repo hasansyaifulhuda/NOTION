@@ -12,11 +12,15 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   ImagePlus,
   Link2,
   Maximize2,
   RefreshCw,
+  RotateCcw,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import {
   buildDriveImageUrls,
@@ -423,11 +427,26 @@ export function ImageBlockView({
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, [selected]);
 
+  const [lightboxZoom, setLightboxZoom] = useState(1);
+
+  useEffect(() => {
+    setLightboxZoom(1);
+  }, [lightboxIdx]);
+
   useEffect(() => {
     if (lightboxIdx === null) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setLightboxIdx(null);
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        setLightboxZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100));
+      } else if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        setLightboxZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100));
+      } else if (e.key === "0") {
+        e.preventDefault();
+        setLightboxZoom(1);
       } else if (e.key === "ArrowLeft" && items.length > 1) {
         setLightboxIdx((prev) =>
           prev === null ? null : (prev - 1 + items.length) % items.length
@@ -827,29 +846,97 @@ export function ImageBlockView({
           ))}
       </div>
 
-      {/* Fullscreen Lightbox with Arrow Navigation */}
+      {/* Fullscreen Lightbox with Zoom Controls & Arrow Navigation */}
       {lightboxIdx !== null && activeLightboxItem && activeLightboxUrl && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Pratinjau gambar penuh"
           onClick={() => setLightboxIdx(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/88 p-4 backdrop-blur-sm"
         >
-          <div className="fixed right-4 top-4 flex items-center gap-2">
-            {items.length > 1 && (
-              <span className="rounded-full bg-white/15 px-3 py-1 font-code text-xs text-white">
-                {lightboxIdx + 1} / {items.length}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => setLightboxIdx(null)}
-              aria-label="Tutup pratinjau gambar"
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
-            >
-              <X className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-x-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2 sm:inset-x-5 sm:top-4"
+          >
+            <div className="flex items-center gap-1 rounded-full border border-white/15 bg-black/60 p-1 text-white backdrop-blur-md">
+              <button
+                type="button"
+                disabled={lightboxZoom <= 0.5}
+                onClick={() =>
+                  setLightboxZoom((z) =>
+                    Math.max(0.5, Math.round((z - 0.25) * 100) / 100)
+                  )
+                }
+                aria-label="Perkecil gambar"
+                title="Perkecil (-)"
+                className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-35"
+              >
+                <ZoomOut className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setLightboxZoom(1)}
+                aria-label="Reset zoom ke 100%"
+                title="Reset zoom (0)"
+                className="min-w-[48px] rounded-full px-2 py-1 font-code text-xs hover:bg-white/15"
+              >
+                {Math.round(lightboxZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                disabled={lightboxZoom >= 3}
+                onClick={() =>
+                  setLightboxZoom((z) =>
+                    Math.min(3, Math.round((z + 0.25) * 100) / 100)
+                  )
+                }
+                aria-label="Perbesar gambar"
+                title="Perbesar (+)"
+                className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-35"
+              >
+                <ZoomIn className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              {lightboxZoom !== 1 && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoom(1)}
+                  aria-label="Kembalikan ukuran semula"
+                  title="Reset zoom"
+                  className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/15"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {items.length > 1 && (
+                <span className="rounded-full bg-white/15 px-3 py-1 font-code text-xs text-white">
+                  {lightboxIdx + 1} / {items.length}
+                </span>
+              )}
+              <a
+                href={activeLightboxUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Buka atau unduh gambar asli"
+                title="Buka / unduh gambar asli"
+                className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3 text-xs font-medium text-white backdrop-blur-md hover:bg-white/20"
+              >
+                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden sm:inline">Buka Asli</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setLightboxIdx(null)}
+                aria-label="Tutup pratinjau gambar"
+                title="Tutup (Esc)"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white backdrop-blur-md hover:bg-white/20"
+              >
+                <X className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           {items.length > 1 && (
@@ -861,7 +948,7 @@ export function ImageBlockView({
                   setLightboxIdx((lightboxIdx - 1 + items.length) % items.length);
                 }}
                 aria-label="Foto sebelumnya"
-                className="fixed left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 sm:left-5"
+                className="fixed left-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 sm:left-5"
               >
                 <ChevronLeft className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
               </button>
@@ -872,20 +959,33 @@ export function ImageBlockView({
                   setLightboxIdx((lightboxIdx + 1) % items.length);
                 }}
                 aria-label="Foto berikutnya"
-                className="fixed right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 sm:right-5"
+                className="fixed right-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 sm:right-5"
               >
                 <ChevronRight className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
               </button>
             </>
           )}
 
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={activeLightboxUrl}
-            alt={activeLightboxItem.alt || "Pratinjau gambar"}
+          <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[82dvh] max-w-[92vw] rounded-[8px] object-contain shadow-2xl"
-          />
+            className="flex max-h-[82dvh] max-w-[94vw] items-center justify-center overflow-auto rounded-[8px]"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={activeLightboxUrl}
+              alt={activeLightboxItem.alt || "Pratinjau gambar"}
+              onDoubleClick={() =>
+                setLightboxZoom((z) => (z === 1 ? 2 : 1))
+              }
+              style={{
+                transform: `scale(${lightboxZoom})`,
+                transformOrigin: "center center",
+              }}
+              className={`max-h-[80dvh] max-w-[90vw] rounded-[8px] object-contain shadow-2xl transition-transform duration-150 ${
+                lightboxZoom > 1 ? "cursor-zoom-out" : "cursor-zoom-in"
+              }`}
+            />
+          </div>
 
           {(activeLightboxItem.caption || block.caption) && (
             <p className="mt-3 max-w-xl text-center text-sm text-white/85">

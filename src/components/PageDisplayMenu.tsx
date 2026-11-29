@@ -20,22 +20,22 @@ import {
   Unlock,
   Upload,
 } from "lucide-react";
-import type { AccessRole, PageFont } from "@/types/workspace";
+import type { AccessRole, PageFont, PageFontSize } from "@/types/workspace";
 
 interface PageDisplayMenuProps {
   role: AccessRole;
   hasActivePage: boolean;
   fontFamily: PageFont;
+  fontSize: PageFontSize;
   fullWidth: boolean;
-  smallText: boolean;
   focusMode: boolean;
   isPinned?: boolean;
   isLocked?: boolean;
   readStatusLabel?: string;
   trashCount: number;
   onChangeFont: (font: PageFont) => void;
+  onChangeFontSize: (size: PageFontSize) => void;
   onToggleFullWidth: () => void;
-  onToggleSmallText: () => void;
   onToggleFocusMode: () => void;
   onTogglePin?: () => void;
   onToggleLock?: () => void;
@@ -55,25 +55,31 @@ interface PageDisplayMenuProps {
 }
 
 const FONT_OPTIONS: Array<{ value: PageFont; label: string; sample: string }> = [
-  { value: "sans", label: "Sans-Serif", sample: "Aa" },
+  { value: "sans", label: "Sans", sample: "Aa" },
   { value: "serif", label: "Serif", sample: "Aa" },
-  { value: "mono", label: "Monospace", sample: "Aa" },
+  { value: "mono", label: "Mono", sample: "Aa" },
+];
+
+const FONT_SIZE_OPTIONS: Array<{ value: PageFontSize; label: string }> = [
+  { value: "sm", label: "Kecil" },
+  { value: "md", label: "Normal" },
+  { value: "lg", label: "Besar" },
 ];
 
 export function PageDisplayMenu({
   role,
   hasActivePage,
   fontFamily,
+  fontSize,
   fullWidth,
-  smallText,
   focusMode,
   isPinned,
   isLocked,
   readStatusLabel,
   trashCount,
   onChangeFont,
+  onChangeFontSize,
   onToggleFullWidth,
-  onToggleSmallText,
   onToggleFocusMode,
   onTogglePin,
   onToggleLock,
@@ -181,6 +187,31 @@ export function PageDisplayMenu({
                 })}
               </div>
 
+              <p className="mt-2.5 px-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                Ukuran Huruf
+              </p>
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                {FONT_SIZE_OPTIONS.map((opt) => {
+                  const active = fontSize === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => onChangeFontSize(opt.value)}
+                      className={`flex min-h-[34px] items-center justify-center rounded-[6px] border px-2 text-xs transition-colors ${
+                        active
+                          ? "border-[var(--accent)] bg-[var(--bg-active)] font-medium text-[var(--accent)]"
+                          : "border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="mt-2.5 space-y-0.5 border-t border-[var(--border-subtle)] pt-2">
                 {onTogglePin && (
                   <button
@@ -218,7 +249,7 @@ export function PageDisplayMenu({
                   onClick={onToggleFullWidth}
                   className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 >
-                  <span>Lebar Penuh</span>
+                  <span>Lebar Penuh (Full Width)</span>
                   <span
                     className={`rounded px-1.5 py-0.5 text-[11px] ${
                       fullWidth
@@ -227,25 +258,6 @@ export function PageDisplayMenu({
                     }`}
                   >
                     {fullWidth ? "Aktif" : "Standar"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={smallText}
-                  onClick={onToggleSmallText}
-                  className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                >
-                  <span>Teks Kecil</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[11px] ${
-                      smallText
-                        ? "bg-[var(--accent)] text-[var(--accent-contrast)]"
-                        : "bg-[var(--bg-surface)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {smallText ? "Aktif" : "Normal"}
                   </span>
                 </button>
 
