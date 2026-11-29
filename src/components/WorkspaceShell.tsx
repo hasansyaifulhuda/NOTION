@@ -1577,11 +1577,11 @@ export function WorkspaceShell() {
                   <button
                     type="button"
                     onClick={navigateToHome}
-                    aria-label="Beranda cloudnote"
-                    className="flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 font-editorial text-sm font-semibold tracking-wider text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                    aria-label="Beranda CLOUDNOTE"
+                    className="flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 font-editorial text-sm font-semibold uppercase tracking-wider text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                   >
                     <BookOpen className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-                    <span>cloudnote</span>
+                    <span>CLOUDNOTE</span>
                   </button>
 
                   {activeAncestors.map((ancestor) => (
@@ -1630,11 +1630,11 @@ export function WorkspaceShell() {
                 <button
                   type="button"
                   onClick={navigateToHome}
-                  aria-label="Beranda cloudnote"
-                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 font-editorial text-sm font-semibold tracking-wider text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                  aria-label="Beranda CLOUDNOTE"
+                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 font-editorial text-sm font-semibold uppercase tracking-wider text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                 >
                   <BookOpen className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-                  <span>cloudnote</span>
+                  <span>CLOUDNOTE</span>
                 </button>
                 {canGoForward && (
                   <button
