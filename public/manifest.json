@@ -1,7 +1,7 @@
 {
-  "name": "Shanz Workspace",
-  "short_name": "Shanz",
-  "description": "Ruang catatan, dokumentasi, dan basis pengetahuan pribadi di shanz.my.id.",
+  "name": "cloudnote",
+  "short_name": "cloudnote",
+  "description": "",
   "lang": "id",
   "start_url": "/",
   "scope": "/",

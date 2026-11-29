@@ -23,14 +23,17 @@ const ibmPlexMono = IBM_Plex_Mono({
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://shanz.my.id";
 
+const WEBSITE_JSON_LD = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "cloudnote",
+  url: "https://shanz.my.id",
+};
+
 export const metadata: Metadata = {
-  title: {
-    default: "Shanz Workspace",
-    template: "%s | Shanz Workspace",
-  },
-  description:
-    "Ruang catatan, dokumentasi, dan basis pengetahuan pribadi di shanz.my.id.",
-  applicationName: "Shanz Workspace",
+  title: "cloudnote",
+  description: "",
+  applicationName: "cloudnote",
   metadataBase: new URL(SITE_URL),
   alternates: {
     canonical: "/",
@@ -45,21 +48,21 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: "Shanz Workspace",
+    title: "cloudnote",
     statusBarStyle: "default",
   },
   openGraph: {
     type: "website",
     locale: "id_ID",
     url: SITE_URL,
-    siteName: "Shanz Workspace",
-    title: "Shanz Workspace",
-    description:
-      "Ruang catatan, dokumentasi, dan basis pengetahuan pribadi di shanz.my.id.",
+    siteName: "cloudnote",
+    title: "cloudnote",
+    description: "",
   },
   robots: {
     index: true,
     follow: true,
+    nosnippet: true,
   },
 };
 
@@ -83,6 +86,12 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${plusJakartaSans.variable} ${newsreader.variable} ${ibmPlexMono.variable}`}
     >
+      <head>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBSITE_JSON_LD) }}
+        />
+      </head>
       <body className="antialiased">{children}</body>
     </html>
   );

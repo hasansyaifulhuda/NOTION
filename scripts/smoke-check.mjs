@@ -23,7 +23,9 @@ const indexHtmlPath = path.join(root, "out", "index.html");
 assert.ok(fs.existsSync(indexHtmlPath), "out/index.html must exist after static build");
 const html = fs.readFileSync(indexHtmlPath, "utf8");
 assert.ok(html.includes('lang="id"'), 'index.html must declare lang="id"');
-assert.ok(html.includes("Shanz Workspace"), "index.html must contain workspace title");
+assert.ok(html.includes("<title>cloudnote</title>"), "index.html must contain cloudnote title");
+assert.ok(html.includes("nosnippet"), "index.html must include robots nosnippet directive");
+assert.ok(html.includes("application/ld+json"), "index.html must contain WebSite JSON-LD");
 assert.ok(html.includes('rel="manifest"'), "index.html must link manifest.json");
 assert.ok(html.includes("icon.svg"), "index.html must reference icon.svg");
 
@@ -37,7 +39,7 @@ for (const asset of ["manifest.json", "icon.svg", "icon-192.png", "icon-512.png"
 const manifest = JSON.parse(
   fs.readFileSync(path.join(root, "out", "manifest.json"), "utf8")
 );
-assert.equal(manifest.name, "Shanz Workspace");
+assert.equal(manifest.name, "cloudnote");
 assert.equal(manifest.display, "standalone");
 
 // Verify .agents was preserved untouched.
