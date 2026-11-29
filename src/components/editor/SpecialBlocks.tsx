@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Download,
   ExternalLink,
@@ -56,7 +56,15 @@ export function TableBlockView({
 
   const [activeCell, setActiveCell] = useState<{ r: number; c: number } | null>(null);
   const [liveWidths, setLiveWidths] = useState<number[] | null>(null);
+  const [liveHeight, setLiveHeight] = useState<number | null>(null);
+  const scrollWrapperRef = useRef<HTMLDivElement>(null);
   const widths = liveWidths ?? colWidths;
+  const totalWidth = widths.reduce((sum, w) => sum + w, 0);
+  const persistedHeight =
+    typeof block.customHeight === "number" && Number.isFinite(block.customHeight)
+      ? Math.max(100, Math.min(1600, Math.round(block.customHeight)))
+      : null;
+  const activeHeight = liveHeight ?? persistedHeight;
 
   function updateCell(rIdx: number, cIdx: number, value: string) {
     const nextRows = rows.map((row, ri) =>
@@ -137,6 +145,43 @@ export function TableBlockView({
     window.addEventListener("mouseup", handleUp);
   }
 
+  function startVerticalResize(event: React.PointerEvent) {
+    if (!isAdmin) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startY = event.clientY;
+    const startHeight =
+      scrollWrapperRef.current?.getBoundingClientRect().height ??
+      persistedHeight ??
+      160;
+    let latestHeight = Math.max(100, Math.min(1600, Math.round(startHeight)));
+
+    function handleMove(moveEvent: PointerEvent) {
+      latestHeight = Math.max(
+        100,
+        Math.min(1600, Math.round(startHeight + (moveEvent.clientY - startY)))
+      );
+      setLiveHeight(latestHeight);
+    }
+
+    function handleUp() {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setLiveHeight(null);
+      onChange({ customHeight: latestHeight });
+    }
+
+    document.body.style.cursor = "ns-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+  }
+
   return (
     <div className="my-2">
       {isAdmin && activeCell && (
@@ -186,6 +231,21 @@ export function TableBlockView({
           >
             Hapus Baris
           </button>
+          {persistedHeight !== null && (
+            <>
+              <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onChange({ customHeight: null });
+                }}
+                className="min-h-[28px] rounded-[5px] px-2 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+              >
+                Tinggi Auto
+              </button>
+            </>
+          )}
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
           <button
             type="button"
@@ -200,65 +260,110 @@ export function TableBlockView({
         </div>
       )}
 
-      <div className="max-w-full overflow-x-auto">
-        <table className="border-collapse text-left text-sm" style={{ tableLayout: "fixed" }}>
-          <colgroup>
-            {widths.map((w, i) => (
-              <col key={i} style={{ width: `${w}px` }} />
-            ))}
-          </colgroup>
-          <tbody>
-            {rows.map((row, rIdx) => {
-              const isHeader = rIdx === 0;
-              const CellTag = isHeader ? "th" : "td";
-              return (
-                <tr key={rIdx}>
-                  {row.map((cell, cIdx) => (
-                    <CellTag
-                      key={cIdx}
-                      onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
-                      className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] px-3 py-2 align-top ${
-                        isHeader ? "bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)]" : ""
-                      } ${
-                        activeCell?.r === rIdx && activeCell?.c === cIdx
-                          ? "ring-1 ring-inset ring-[var(--accent)]"
-                          : ""
-                      }`}
-                    >
-                      {isAdmin ? (
-                        <input
-                          type="text"
-                          value={cell}
-                          onFocus={() => setActiveCell({ r: rIdx, c: cIdx })}
-                          onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
-                          placeholder={isHeader ? `Kolom ${cIdx + 1}` : ""}
-                          aria-label={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
-                          className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:outline-none"
-                        />
-                      ) : (
-                        <InlineText
-                          text={cell}
-                          allPages={allPages}
-                          onSelectPageById={onSelectPageById}
-                        />
-                      )}
+      <div className="group/table relative">
+        <div
+          ref={scrollWrapperRef}
+          style={activeHeight !== null ? { height: `${activeHeight}px` } : undefined}
+          className={`max-w-full overflow-x-auto ${
+            activeHeight !== null
+              ? "overflow-y-auto overscroll-contain"
+              : "overflow-y-visible"
+          }`}
+        >
+          <table
+            className="border-collapse text-left text-sm"
+            style={{
+              tableLayout: "fixed",
+              width: `${totalWidth}px`,
+              minWidth: "100%",
+              height: activeHeight !== null ? "100%" : undefined,
+            }}
+          >
+            <colgroup>
+              {widths.map((w, i) => (
+                <col key={i} style={{ width: `${w}px` }} />
+              ))}
+            </colgroup>
+            <tbody>
+              {rows.map((row, rIdx) => {
+                const isHeader = rIdx === 0;
+                const CellTag = isHeader ? "th" : "td";
+                return (
+                  <tr key={rIdx}>
+                    {row.map((cell, cIdx) => (
+                      <CellTag
+                        key={cIdx}
+                        onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
+                        className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] px-3 py-2 align-top ${
+                          isHeader ? "bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)]" : ""
+                        } ${
+                          activeCell?.r === rIdx && activeCell?.c === cIdx
+                            ? "ring-1 ring-inset ring-[var(--accent)]"
+                            : ""
+                        }`}
+                      >
+                        {isAdmin ? (
+                          <input
+                            type="text"
+                            value={cell}
+                            onFocus={() => setActiveCell({ r: rIdx, c: cIdx })}
+                            onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
+                            placeholder={isHeader ? `Kolom ${cIdx + 1}` : ""}
+                            aria-label={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
+                            className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:outline-none"
+                          />
+                        ) : (
+                          <InlineText
+                            text={cell}
+                            allPages={allPages}
+                            onSelectPageById={onSelectPageById}
+                          />
+                        )}
 
-                      {isAdmin && (
-                        <span
-                          role="separator"
-                          aria-orientation="vertical"
-                          aria-label={`Ubah lebar kolom ${cIdx + 1}`}
-                          onMouseDown={(e) => startColResize(cIdx, e)}
-                          className="column-resize-handle opacity-0 transition-opacity hover:opacity-100"
-                        />
-                      )}
-                    </CellTag>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                        {isAdmin && (
+                          <span
+                            role="separator"
+                            aria-orientation="vertical"
+                            aria-label={`Ubah lebar kolom ${cIdx + 1}`}
+                            onMouseDown={(e) => startColResize(cIdx, e)}
+                            className="column-resize-handle opacity-0 transition-opacity hover:opacity-100"
+                          />
+                        )}
+                      </CellTag>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {isAdmin && (
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Tarik ke bawah untuk mengatur tinggi tabel"
+            title="Tarik ke atas/bawah untuk ubah tinggi tabel (klik ganda untuk reset otomatis)"
+            onPointerDown={startVerticalResize}
+            onDoubleClick={() => {
+              if (persistedHeight !== null) onChange({ customHeight: null });
+            }}
+            className="group/handle relative mt-0.5 flex h-4 w-full touch-none cursor-ns-resize select-none items-center justify-center rounded-b-[6px] transition-colors hover:bg-[var(--bg-hover)]/70"
+          >
+            <span
+              className={`h-1 rounded-full transition-all duration-150 ${
+                liveHeight !== null
+                  ? "w-16 bg-[var(--accent)]"
+                  : "w-12 bg-[var(--border-control)]/50 group-hover/table:bg-[var(--border-control)] group-hover/handle:w-16 group-hover/handle:bg-[var(--accent)]"
+              }`}
+            />
+            {liveHeight !== null && (
+              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 font-code text-[10px] font-medium text-[var(--accent)] shadow-sm ring-1 ring-[var(--border-subtle)]">
+                {liveHeight}px
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

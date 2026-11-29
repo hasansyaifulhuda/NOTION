@@ -279,7 +279,9 @@
 
 .shanz-prose .tableWrapper {
   max-width: 100%;
+  max-height: none;
   overflow-x: auto;
+  overflow-y: visible;
   -webkit-overflow-scrolling: touch;
   margin: 1.25rem 0;
 }

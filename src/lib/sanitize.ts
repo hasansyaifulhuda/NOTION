@@ -266,11 +266,27 @@ function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
     block.align =
       block.align === "left" || block.align === "right" ? block.align : "center";
   }
+  if (block.type === "table") {
+    block.customHeight =
+      typeof block.customHeight === "number" &&
+      Number.isFinite(block.customHeight) &&
+      block.customHeight >= 100 &&
+      block.customHeight <= 1600
+        ? Math.round(block.customHeight)
+        : null;
+  }
   if (block.type === "ipTable") {
     block.ipTableMode =
       block.ipTableMode === "ipv6" || block.ipTableMode === "dual"
         ? block.ipTableMode
         : "ipv4";
+    block.customHeight =
+      typeof block.customHeight === "number" &&
+      Number.isFinite(block.customHeight) &&
+      block.customHeight >= 100 &&
+      block.customHeight <= 1600
+        ? Math.round(block.customHeight)
+        : null;
   }
   if (block.type === "diffComparison") {
     const rawDiff =

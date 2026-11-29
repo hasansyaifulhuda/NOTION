@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -88,8 +88,16 @@ export function IpTableBlockView({
       : Array.from({ length: colCount }, () => 145);
 
   const [liveWidths, setLiveWidths] = useState<number[] | null>(null);
+  const [liveHeight, setLiveHeight] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const scrollWrapperRef = useRef<HTMLDivElement>(null);
   const widths = liveWidths ?? colWidths;
+  const totalWidth = widths.reduce((sum, w) => sum + w, 0) + (isAdmin ? 38 : 0);
+  const persistedHeight =
+    typeof block.customHeight === "number" && Number.isFinite(block.customHeight)
+      ? Math.max(100, Math.min(1600, Math.round(block.customHeight)))
+      : null;
+  const activeHeight = liveHeight ?? persistedHeight;
 
   function switchMode(nextMode: IpTableMode) {
     const nextHeader = [...IP_TABLE_HEADERS[nextMode]];
@@ -171,6 +179,43 @@ export function IpTableBlockView({
     window.addEventListener("mouseup", handleUp);
   }
 
+  function startVerticalResize(event: React.PointerEvent) {
+    if (!isAdmin) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startY = event.clientY;
+    const startHeight =
+      scrollWrapperRef.current?.getBoundingClientRect().height ??
+      persistedHeight ??
+      180;
+    let latestHeight = Math.max(100, Math.min(1600, Math.round(startHeight)));
+
+    function handleMove(moveEvent: PointerEvent) {
+      latestHeight = Math.max(
+        100,
+        Math.min(1600, Math.round(startHeight + (moveEvent.clientY - startY)))
+      );
+      setLiveHeight(latestHeight);
+    }
+
+    function handleUp() {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setLiveHeight(null);
+      onChange({ customHeight: latestHeight });
+    }
+
+    document.body.style.cursor = "ns-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+  }
+
   async function handleCopyTable() {
     const header = `| ${rows[0]!.join(" | ")} |`;
     const sep = `| ${rows[0]!.map(() => "---").join(" | ")} |`;
@@ -238,6 +283,15 @@ export function IpTableBlockView({
                 <Plus className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                 <span>Baris</span>
               </button>
+              {persistedHeight !== null && (
+                <button
+                  type="button"
+                  onClick={() => onChange({ customHeight: null })}
+                  className="inline-flex h-7 items-center rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+                >
+                  Tinggi Auto
+                </button>
+              )}
             </>
           )}
           <button
@@ -260,8 +314,24 @@ export function IpTableBlockView({
         </div>
       </div>
 
-      <div className="max-w-full overflow-x-auto">
-        <table className="w-full border-collapse text-left text-xs sm:text-sm" style={{ tableLayout: "fixed" }}>
+      <div
+        ref={scrollWrapperRef}
+        style={activeHeight !== null ? { height: `${activeHeight}px` } : undefined}
+        className={`max-w-full overflow-x-auto ${
+          activeHeight !== null
+            ? "overflow-y-auto overscroll-contain"
+            : "overflow-y-visible"
+        }`}
+      >
+        <table
+          className="border-collapse text-left text-xs sm:text-sm"
+          style={{
+            tableLayout: "fixed",
+            width: `${totalWidth}px`,
+            minWidth: "100%",
+            height: activeHeight !== null ? "100%" : undefined,
+          }}
+        >
           <colgroup>
             {widths.map((w, i) => (
               <col key={i} style={{ width: `${w}px` }} />
@@ -368,6 +438,33 @@ export function IpTableBlockView({
           </tbody>
         </table>
       </div>
+
+      {isAdmin && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Tarik ke bawah untuk mengatur tinggi tabel alokasi IP"
+          title="Tarik ke atas/bawah untuk ubah tinggi tabel (klik ganda untuk reset otomatis)"
+          onPointerDown={startVerticalResize}
+          onDoubleClick={() => {
+            if (persistedHeight !== null) onChange({ customHeight: null });
+          }}
+          className="group/handle relative flex h-4 w-full touch-none cursor-ns-resize select-none items-center justify-center border-t border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/45 transition-colors hover:bg-[var(--bg-hover)]/80"
+        >
+          <span
+            className={`h-1 rounded-full transition-all duration-150 ${
+              liveHeight !== null
+                ? "w-16 bg-[var(--accent)]"
+                : "w-12 bg-[var(--border-control)]/55 group-hover/handle:w-16 group-hover/handle:bg-[var(--accent)]"
+            }`}
+          />
+          {liveHeight !== null && (
+            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 font-code text-[10px] font-medium text-[var(--accent)] shadow-sm ring-1 ring-[var(--border-subtle)]">
+              {liveHeight}px
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
