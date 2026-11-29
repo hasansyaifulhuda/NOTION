@@ -191,24 +191,24 @@ const MaterialRow = memo(function MaterialRow({
 }) {
   const isSubFolder = isFolderPage(item);
   return (
-    <li className="group">
-      <div className="flex min-h-[44px] items-center justify-between gap-2 px-0 py-1 transition-colors hover:bg-[var(--bg-hover)]">
+    <li className="group relative [&:has([aria-expanded='true'])]:z-30">
+      <div className="flex min-h-[46px] items-center justify-between gap-2.5 rounded-xl border border-black/10 bg-black/[0.015] px-3.5 py-2 transition-all duration-200 hover:border-black/20 hover:bg-black/[0.04] hover:shadow-[0_2px_12px_rgba(0,0,0,0.04)] active:scale-[0.99] active:bg-black/[0.06] dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-white/25 dark:hover:bg-white/[0.06] dark:hover:shadow-[0_0_15px_rgba(255,255,255,0.04)] dark:active:bg-white/[0.08]">
         <button
           type="button"
           onClick={() => onSelectPage(item.id)}
-          className="inline-flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-0 text-left text-sm leading-none text-[var(--text-primary)]"
+          className="inline-flex min-w-0 flex-1 items-center gap-2.5 py-0.5 text-left text-sm leading-none text-[var(--text-primary)]"
         >
           <PageIcon
             icon={item.icon}
             fallback={isSubFolder ? "folder" : "file"}
             className="h-4 w-4 shrink-0 text-[var(--accent)]"
           />
-          <span className="truncate font-medium leading-snug underline decoration-[var(--border-subtle)] underline-offset-4 group-hover:decoration-[var(--accent)]">
+          <span className="truncate font-medium leading-snug">
             {item.title}
           </span>
           {isSubFolder && (
             <ChevronRight
-              className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]/65 transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
+              className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]/65 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
               strokeWidth={1.75}
               aria-hidden="true"
             />
@@ -239,15 +239,17 @@ const MaterialRow = memo(function MaterialRow({
         </button>
 
         {role === "admin" && (
-          <MaterialRowMenu
-            item={item}
-            canMoveUp={index > 0}
-            canMoveDown={index < rows.length - 1}
-            onEdit={() => onEditMaterial(item)}
-            onMoveUp={() => onMoveMaterial(rows, index, "up")}
-            onMoveDown={() => onMoveMaterial(rows, index, "down")}
-            onDelete={() => onDeleteMaterial(item)}
-          />
+          <div className="flex shrink-0 items-center">
+            <MaterialRowMenu
+              item={item}
+              canMoveUp={index > 0}
+              canMoveDown={index < rows.length - 1}
+              onEdit={() => onEditMaterial(item)}
+              onMoveUp={() => onMoveMaterial(rows, index, "up")}
+              onMoveDown={() => onMoveMaterial(rows, index, "down")}
+              onDelete={() => onDeleteMaterial(item)}
+            />
+          </div>
         )}
       </div>
     </li>
@@ -273,13 +275,9 @@ export function FolderMaterialsList({
     return !sid || !validSectionIds.has(sid);
   });
 
-  function renderRows(rows: WorkspacePage[], withBottomBorder = true) {
+  function renderRows(rows: WorkspacePage[]) {
     return (
-      <ul
-        className={`divide-y divide-[var(--border-subtle)]/70 ${
-          withBottomBorder ? "border-b border-[var(--border-subtle)]/70" : ""
-        }`}
-      >
+      <ul className="space-y-2">
         {rows.map((item, idx) => {
           const isSubFolder = isFolderPage(item);
           const readStatus = isSubFolder
@@ -320,14 +318,14 @@ export function FolderMaterialsList({
         </p>
       ) : (
         <>
-          {ungrouped.length > 0 && renderRows(ungrouped, true)}
+          {ungrouped.length > 0 && renderRows(ungrouped)}
 
           {visibleSections.map(({ section, index, items }) => (
             <div
               key={section.id}
-              className="group/sec border-b border-[var(--border-subtle)]/75 pb-4"
+              className="group/sec border-b border-[var(--border-subtle)]/55 pb-5 last:border-b-0 last:pb-0"
             >
-              <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
                   {section.title}
                 </h2>
@@ -385,7 +383,7 @@ export function FolderMaterialsList({
               </div>
 
               {items.length > 0 ? (
-                renderRows(items, false)
+                renderRows(items)
               ) : (
                 <p className="py-2 text-xs text-[var(--text-secondary)]/70">
                   Belum ada file di bagian ini. Pilih &ldquo;{section.title}&rdquo; saat membuat atau mengedit file.

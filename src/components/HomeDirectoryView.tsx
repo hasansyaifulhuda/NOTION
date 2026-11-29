@@ -232,20 +232,20 @@ const FolderRow = memo(function FolderRow({
   onMoveToTrash: (folder: WorkspacePage) => void;
 }) {
   return (
-    <tr className="group transition-colors hover:bg-[var(--bg-hover)]">
-      <td className="py-2 pl-2 pr-2.5">
-        <div className="flex items-center justify-between gap-2">
+    <li className="group relative [&:has([aria-expanded='true'])]:z-30">
+      <div className="flex min-h-[48px] items-center justify-between gap-2.5 rounded-xl border border-black/10 bg-black/[0.015] px-3.5 py-2 transition-all duration-200 hover:border-black/20 hover:bg-black/[0.04] hover:shadow-[0_2px_12px_rgba(0,0,0,0.04)] active:scale-[0.99] active:bg-black/[0.06] dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-white/25 dark:hover:bg-white/[0.06] dark:hover:shadow-[0_0_15px_rgba(255,255,255,0.04)] dark:active:bg-white/[0.08]">
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => onSelectPage(folder.id)}
-            className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2.5 text-left text-sm text-[var(--text-primary)]"
+            className="flex min-h-[32px] min-w-0 flex-1 items-center gap-2.5 text-left text-sm text-[var(--text-primary)]"
           >
             <PageIcon
               icon={folder.icon}
               fallback="folder"
               className="h-4 w-4 shrink-0 text-[var(--accent)]"
             />
-            <span className="truncate font-medium underline decoration-[var(--border-subtle)] underline-offset-4 group-hover:decoration-[var(--accent)]">
+            <span className="truncate font-medium">
               {folder.title}
             </span>
           </button>
@@ -260,29 +260,29 @@ const FolderRow = memo(function FolderRow({
             <span>OPEN</span>
           </button>
         </div>
-      </td>
 
-      <td className="border-l border-[var(--border-subtle)] py-2 pl-3 pr-1.5 text-[11px] text-[var(--text-secondary)] sm:text-xs">
-        <div className="flex items-center justify-between gap-1">
+        <div className="flex w-[124px] shrink-0 items-center justify-between gap-1.5 border-l border-black/10 pl-2.5 text-[11px] text-[var(--text-secondary)] dark:border-white/10 sm:w-[185px] sm:pl-3 sm:text-xs md:w-[220px]">
           <time dateTime={folder.updated_at} className="truncate">
             {formatEditedTime(folder.updated_at)}
           </time>
 
           {role === "admin" && (
-            <FolderActionMenu
-              folder={folder}
-              canMoveUp={index > 0}
-              canMoveDown={index < orderedGroup.length - 1}
-              onMoveUp={() => onReorderFolder(orderedGroup, index, "up")}
-              onMoveDown={() => onReorderFolder(orderedGroup, index, "down")}
-              onOpenIconPicker={() => onOpenIconPicker(folder)}
-              onTogglePublish={() => onTogglePublish(folder)}
-              onMoveToTrash={() => onMoveToTrash(folder)}
-            />
+            <div className="flex shrink-0 items-center">
+              <FolderActionMenu
+                folder={folder}
+                canMoveUp={index > 0}
+                canMoveDown={index < orderedGroup.length - 1}
+                onMoveUp={() => onReorderFolder(orderedGroup, index, "up")}
+                onMoveDown={() => onReorderFolder(orderedGroup, index, "down")}
+                onOpenIconPicker={() => onOpenIconPicker(folder)}
+                onTogglePublish={() => onTogglePublish(folder)}
+                onMoveToTrash={() => onMoveToTrash(folder)}
+              />
+            </div>
           )}
         </div>
-      </td>
-    </tr>
+      </div>
+    </li>
   );
 });
 
@@ -450,39 +450,25 @@ export function HomeDirectoryView({
           <div className="shanz-skeleton h-11 rounded-[8px]" />
         </div>
       ) : (
-        <table className="w-full table-fixed border-collapse text-left">
-          <thead>
-            <tr className="border-y border-[var(--border-subtle)] text-xs font-normal text-[var(--text-secondary)]">
-              <th scope="col" className="py-2.5 pl-2 pr-3 font-normal">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="font-mono text-[11px] opacity-80">Aa</span>
-                  <span>Name</span>
-                </span>
-              </th>
-              <th
-                scope="col"
-                className="w-[155px] border-l border-[var(--border-subtle)] py-2.5 pl-3 pr-2 font-normal sm:w-[205px] md:w-[240px]"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span className="truncate">Terakhir diubah</span>
-                </span>
-              </th>
-            </tr>
-          </thead>
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-2.5 border-b border-[var(--border-subtle)]/70 px-3.5 py-2 text-xs font-normal text-[var(--text-secondary)]">
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="font-mono text-[11px] opacity-80">Aa</span>
+              <span>Name</span>
+            </span>
+            <span className="inline-flex w-[124px] shrink-0 items-center gap-1.5 border-l border-[var(--border-subtle)]/70 pl-2.5 sm:w-[185px] sm:pl-3 md:w-[220px]">
+              <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">Terakhir diubah</span>
+            </span>
+          </div>
 
-          <tbody className="divide-y divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
-            {visibleFolders.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={2}
-                  className="py-10 text-center text-sm text-[var(--text-secondary)]"
-                >
-                  No pages yet
-                </td>
-              </tr>
-            ) : (
-              visibleFolders.map((folder, idx) => (
+          {visibleFolders.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[var(--border-subtle)] py-10 text-center text-sm text-[var(--text-secondary)]">
+              No pages yet
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {visibleFolders.map((folder, idx) => (
                 <FolderRow
                   key={folder.id}
                   folder={folder}
@@ -496,10 +482,10 @@ export function HomeDirectoryView({
                   onTogglePublish={onTogglePublish}
                   onMoveToTrash={onMoveToTrash}
                 />
-              ))
-            )}
-          </tbody>
-        </table>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );
