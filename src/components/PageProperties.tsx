@@ -32,9 +32,9 @@ export function PageProperties({ updatedAt, extra, action }: PagePropertiesProps
         <span className="text-[var(--text-primary)]">
           {formatNotionTimestamp(updatedAt)}
         </span>
-        {extra}
+        {extra && <span className="print-hidden">{extra}</span>}
       </div>
-      {action}
+      {action && <div className="print-hidden">{action}</div>}
     </div>
   );
 }

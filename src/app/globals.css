@@ -425,10 +425,27 @@
 }
 
 @media print {
+  :root,
+  [data-theme="dark"] {
+    --bg-canvas: #ffffff !important;
+    --bg-surface: #f7f7f7 !important;
+    --bg-hover: transparent !important;
+    --bg-active: #eeeeee !important;
+    --text-primary: #111111 !important;
+    --text-secondary: #444444 !important;
+    --border-subtle: #d1d5db !important;
+    --border-control: #9ca3af !important;
+    --accent: #111111 !important;
+    --accent-contrast: #ffffff !important;
+  }
+
   header,
   nav,
   [role="toolbar"],
+  [role="status"],
+  [aria-live="polite"],
   aside[aria-label="Navigasi cepat heading"],
+  .column-resize-handle,
   .print-hidden {
     display: none !important;
   }
@@ -438,10 +455,27 @@
     background: #ffffff !important;
     color: #111111 !important;
     overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
-  main {
+  main,
+  article {
     max-width: 100% !important;
     padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  pre,
+  table,
+  figure,
+  aside {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  a {
+    color: #111111 !important;
+    text-decoration: underline !important;
   }
 }

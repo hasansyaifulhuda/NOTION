@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowUp,
   BookOpen,
   Check,
   CheckCircle2,
@@ -221,7 +222,10 @@ export function WorkspaceShell() {
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [readingProgress, setReadingProgress] = useState(0);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
+  const lastSyncAtRef = useRef(0);
   const saveTimersRef = useRef<Map<string, number>>(new Map());
   const pendingPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
   const failedPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
@@ -294,125 +298,149 @@ export function WorkspaceShell() {
     navigateToTarget(null, undefined, "push");
   }, [navigateToTarget]);
 
-  const syncFromSupabase = useCallback(async (includeDrafts: boolean) => {
-    if (!isSupabaseConfigured()) {
-      setStatus("ready");
-      setSyncMessage("Menampilkan cache lokal. Konfigurasi Supabase belum diisi.");
-      return;
-    }
-
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      const offlinePages = loadOfflinePagesSnapshot(includeDrafts);
-      if (offlinePages.length > 0 && pagesRef.current.length === 0) {
-        setPages(offlinePages);
-      }
-      setIsOffline(true);
-      setStatus("ready");
-      return;
-    }
-
-    setSyncing(true);
-    setErrorMessage(null);
-    try {
-      const remote = await fetchRemotePages(includeDrafts);
-      const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-      const nowMs = Date.now();
-      const expiredRoots = includeDrafts
-        ? remote.filter(
-            (item) =>
-              isLegacyMainSection(item) ||
-              (Boolean(item.deleted_at) &&
-                !Number.isNaN(Date.parse(item.deleted_at!)) &&
-                nowMs - Date.parse(item.deleted_at!) > THIRTY_DAYS_MS)
-          )
-        : [];
-      const expiredIds =
-        expiredRoots.length > 0
-          ? collectSubtreeIds(
-              remote,
-              expiredRoots.map((item) => item.id)
-            )
-          : new Set<string>();
-      if (expiredIds.size > 0) {
-        // Delete deepest descendants before parent folders to keep referential integrity clean.
-        const remoteDepthMap = new Map(remote.map((item) => [item.id, item]));
-        const toPurge = remote
-          .filter((item) => expiredIds.has(item.id))
-          .sort(
-            (a, b) =>
-              getPageDepth(b, remoteDepthMap) - getPageDepth(a, remoteDepthMap)
+  const syncFromSupabase = useCallback(
+    async (includeDrafts: boolean, silent = false) => {
+      if (!isSupabaseConfigured()) {
+        setStatus("ready");
+        if (!silent) {
+          setSyncMessage(
+            "Menampilkan cache lokal. Konfigurasi Supabase belum diisi."
           );
-        for (const item of toPurge) {
-          try {
-            await deleteRemotePagePermanently(item.id);
-          } catch {
-            // Ignore already-cascaded rows in PostgreSQL.
-          }
         }
-      }
-      const cleanedRemote =
-        expiredIds.size > 0
-          ? remote.filter((item) => !expiredIds.has(item.id))
-          : remote;
-
-      await replaceCachedPages(cleanedRemote);
-      saveOfflinePagesSnapshot(cleanedRemote);
-      setPages(cleanedRemote);
-      setIsOffline(false);
-
-      const remoteById = new Map(cleanedRemote.map((item) => [item.id, item]));
-      const roleForSync: AccessRole = includeDrafts ? "admin" : "guest";
-      const accessible = cleanedRemote.filter((item) =>
-        isPageAccessibleToRole(item, remoteById, roleForSync)
-      );
-      const urlSlug =
-        typeof window !== "undefined"
-          ? new URLSearchParams(window.location.search).get("page")
-          : null;
-      const matchedBySlug = urlSlug
-        ? accessible.find((item) => item.slug === urlSlug)
-        : null;
-
-      if (urlSlug && !matchedBySlug) {
-        syncUrlQuery(null);
+        return;
       }
 
-      setActivePageId((prev) => {
-        const nextId = matchedBySlug
-          ? matchedBySlug.id
-          : prev && accessible.some((item) => item.id === prev)
-            ? prev
-            : null;
-        if (nextId !== prev) {
-          setNavHistory({ stack: [nextId], index: 0 });
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const offlinePages = loadOfflinePagesSnapshot(includeDrafts);
+        if (offlinePages.length > 0 && pagesRef.current.length === 0) {
+          setPages(offlinePages);
         }
-        return nextId;
-      });
-
-      setStatus("ready");
-      setSyncMessage("Sync berhasil diperbarui dari Database.");
-    } catch (error) {
-      const fallbackPages =
-        pagesRef.current.length > 0
-          ? pagesRef.current
-          : loadOfflinePagesSnapshot(includeDrafts);
-      if (fallbackPages.length > 0) {
-        if (pagesRef.current.length === 0) setPages(fallbackPages);
         setIsOffline(true);
         setStatus("ready");
-        setSyncMessage("Koneksi terputus. Menampilkan cache offline (Mode Baca).");
-      } else {
-        const message =
-          error instanceof Error ? error.message : "Gagal melakukan Sync.";
-        setErrorMessage(message);
-        setStatus((prev) => (prev === "loading" ? "error" : prev));
+        return;
       }
-    } finally {
-      setSyncing(false);
-    }
-  }, []);
 
-  // Register lightweight PWA Service Worker and monitor online/offline connectivity.
+      if (!silent) {
+        setSyncing(true);
+        setErrorMessage(null);
+      }
+      try {
+        const remote = await fetchRemotePages(includeDrafts);
+        // Never overwrite active local typing if edits began while a silent sync was in flight.
+        if (
+          silent &&
+          (saveTimersRef.current.size > 0 ||
+            pendingCloudSavesRef.current > 0 ||
+            failedPatchesRef.current.size > 0)
+        ) {
+          return;
+        }
+        const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+        const nowMs = Date.now();
+        const expiredRoots = includeDrafts
+          ? remote.filter(
+              (item) =>
+                isLegacyMainSection(item) ||
+                (Boolean(item.deleted_at) &&
+                  !Number.isNaN(Date.parse(item.deleted_at!)) &&
+                  nowMs - Date.parse(item.deleted_at!) > THIRTY_DAYS_MS)
+            )
+          : [];
+        const expiredIds =
+          expiredRoots.length > 0
+            ? collectSubtreeIds(
+                remote,
+                expiredRoots.map((item) => item.id)
+              )
+            : new Set<string>();
+        if (expiredIds.size > 0) {
+          // Delete deepest descendants before parent folders to keep referential integrity clean.
+          const remoteDepthMap = new Map(remote.map((item) => [item.id, item]));
+          const toPurge = remote
+            .filter((item) => expiredIds.has(item.id))
+            .sort(
+              (a, b) =>
+                getPageDepth(b, remoteDepthMap) - getPageDepth(a, remoteDepthMap)
+            );
+          for (const item of toPurge) {
+            try {
+              await deleteRemotePagePermanently(item.id);
+            } catch {
+              // Ignore already-cascaded rows in PostgreSQL.
+            }
+          }
+        }
+        const cleanedRemote =
+          expiredIds.size > 0
+            ? remote.filter((item) => !expiredIds.has(item.id))
+            : remote;
+
+        await replaceCachedPages(cleanedRemote);
+        saveOfflinePagesSnapshot(cleanedRemote);
+        setPages(cleanedRemote);
+        setIsOffline(false);
+        lastSyncAtRef.current = Date.now();
+
+        const remoteById = new Map(cleanedRemote.map((item) => [item.id, item]));
+        const roleForSync: AccessRole = includeDrafts ? "admin" : "guest";
+        const accessible = cleanedRemote.filter((item) =>
+          isPageAccessibleToRole(item, remoteById, roleForSync)
+        );
+        const urlSlug =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("page")
+            : null;
+        const matchedBySlug = urlSlug
+          ? accessible.find((item) => item.slug === urlSlug)
+          : null;
+
+        if (urlSlug && !matchedBySlug) {
+          syncUrlQuery(null);
+        }
+
+        setActivePageId((prev) => {
+          const nextId = matchedBySlug
+            ? matchedBySlug.id
+            : prev && accessible.some((item) => item.id === prev)
+              ? prev
+              : null;
+          if (nextId !== prev) {
+            setNavHistory({ stack: [nextId], index: 0 });
+          }
+          return nextId;
+        });
+
+        setStatus("ready");
+        if (!silent) {
+          setSyncMessage("Sync berhasil diperbarui dari Database.");
+        }
+      } catch (error) {
+        if (silent) return;
+        const fallbackPages =
+          pagesRef.current.length > 0
+            ? pagesRef.current
+            : loadOfflinePagesSnapshot(includeDrafts);
+        if (fallbackPages.length > 0) {
+          if (pagesRef.current.length === 0) setPages(fallbackPages);
+          setIsOffline(true);
+          setStatus("ready");
+          setSyncMessage("Koneksi terputus. Menampilkan cache offline (Mode Baca).");
+        } else {
+          const message =
+            error instanceof Error ? error.message : "Gagal melakukan Sync.";
+          setErrorMessage(message);
+          setStatus((prev) => (prev === "loading" ? "error" : prev));
+        }
+      } finally {
+        if (!silent) {
+          setSyncing(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Register lightweight PWA Service Worker, monitor connectivity, and auto-sync when returning to tab.
   useEffect(() => {
     if (typeof window === "undefined") return;
     setIsOffline(!navigator.onLine);
@@ -433,13 +461,72 @@ export function WorkspaceShell() {
       setIsOffline(true);
     }
 
+    function maybeCrossDeviceSync() {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      if (Date.now() - lastSyncAtRef.current < 15_000) return;
+      if (
+        saveTimersRef.current.size > 0 ||
+        pendingCloudSavesRef.current > 0 ||
+        failedPatchesRef.current.size > 0
+      ) {
+        return;
+      }
+      const activeEl = document.activeElement;
+      if (
+        activeEl &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          (activeEl as HTMLElement).isContentEditable)
+      ) {
+        return;
+      }
+      void syncFromSupabase(authRoleRef.current === "admin", true);
+    }
+
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    window.addEventListener("focus", maybeCrossDeviceSync);
+    document.addEventListener("visibilitychange", maybeCrossDeviceSync);
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("focus", maybeCrossDeviceSync);
+      document.removeEventListener("visibilitychange", maybeCrossDeviceSync);
     };
   }, [syncFromSupabase]);
+
+  // Reading progress bar (2px top) and smooth floating Scroll-to-Top button.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let rafId: number | null = null;
+
+    function updateScrollMetrics() {
+      rafId = null;
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      const scrollHeight =
+        document.documentElement.scrollHeight - window.innerHeight;
+      const progress =
+        scrollHeight > 120
+          ? Math.max(0, Math.min(100, (scrollTop / scrollHeight) * 100))
+          : 0;
+      setReadingProgress(progress);
+      setShowScrollTop(scrollTop > 360);
+    }
+
+    function onScroll() {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(updateScrollMetrics);
+    }
+
+    updateScrollMetrics();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [activePageId]);
 
   useEffect(() => {
     let active = true;
@@ -1511,9 +1598,21 @@ export function WorkspaceShell() {
 
   return (
     <div className="flex min-h-dvh w-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {activePage && !activePageIsFolder && readingProgress > 0 && (
+        <div
+          aria-hidden="true"
+          className="print-hidden pointer-events-none fixed left-0 top-0 z-50 h-[2px] w-full bg-transparent"
+        >
+          <div
+            className="h-full bg-[var(--accent)] transition-[width] duration-75 ease-out"
+            style={{ width: `${readingProgress}%` }}
+          />
+        </div>
+      )}
+
       <a
         href="#konten-utama"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-[6px] focus:bg-[var(--accent)] focus:px-4 focus:py-2 focus:text-sm focus:text-[var(--accent-contrast)]"
+        className="print-hidden sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-[6px] focus:bg-[var(--accent)] focus:px-4 focus:py-2 focus:text-sm focus:text-[var(--accent-contrast)]"
       >
         Lompat ke konten utama
       </a>
@@ -2500,6 +2599,18 @@ export function WorkspaceShell() {
           open={toolsModalOpen}
           onClose={() => setToolsModalOpen(false)}
         />
+      )}
+
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          aria-label="Kembali ke atas halaman"
+          title="Kembali ke atas"
+          className="print-hidden fixed bottom-5 right-4 z-30 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-lg backdrop-blur-md transition-all duration-200 hover:border-[var(--accent)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] active:scale-95 sm:bottom-6 sm:right-6"
+        >
+          <ArrowUp className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+        </button>
       )}
 
       <TopPillToast

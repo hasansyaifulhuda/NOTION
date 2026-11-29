@@ -1,4 +1,4 @@
-const CACHE_NAME = "shanz-workspace-v1";
+const CACHE_NAME = "cloudnote-cache-v2";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",
@@ -36,13 +36,22 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
+  // Never intercept cross-origin API calls (e.g. Supabase, Google Drive) so dynamic data is always live.
   if (url.origin !== self.location.origin) {
     return;
   }
 
-  // Network-First with Cache-Fallback for pages, static assets, and fonts.
+  const acceptHeader = request.headers.get("accept") || "";
+  const isHtmlDocument =
+    request.mode === "navigate" || acceptHeader.includes("text/html");
+
+  // Network-First strategy: HTML documents bypass stale HTTP cache so Vercel deployments appear immediately.
+  const networkFetch = isHtmlDocument
+    ? fetch(new Request(request, { cache: "no-cache" }))
+    : fetch(request);
+
   event.respondWith(
-    fetch(request)
+    networkFetch
       .then((response) => {
         if (response && response.status === 200 && response.type === "basic") {
           const clone = response.clone();
@@ -53,7 +62,7 @@ self.addEventListener("fetch", (event) => {
       .catch(async () => {
         const cached = await caches.match(request);
         if (cached) return cached;
-        if (request.mode === "navigate") {
+        if (isHtmlDocument) {
           const fallback = await caches.match("/");
           if (fallback) return fallback;
         }

@@ -60,7 +60,7 @@ export function TopPillToast({ message, onDismiss }: TopPillToastProps) {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed left-1/2 top-4 z-50 -translate-x-1/2 px-4"
+      className="print-hidden pointer-events-none fixed left-1/2 top-4 z-50 -translate-x-1/2 px-4"
     >
       <button
         type="button"

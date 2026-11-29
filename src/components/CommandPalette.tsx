@@ -42,9 +42,10 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const results = useMemo(
-    () => searchWorkspacePages(pages, query, 8),
+    () => searchWorkspacePages(pages, query, 10),
     [pages, query]
   );
 
@@ -58,6 +59,11 @@ export function CommandPalette({
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+  }, [open, selectedIndex]);
 
   if (!open) return null;
 
@@ -142,6 +148,10 @@ export function CommandPalette({
                 return (
                   <li key={hit.page.id}>
                     <button
+                      ref={(el) => {
+                        itemRefs.current[index] = el;
+                      }}
+                      id={`command-hit-${index}`}
                       type="button"
                       role="option"
                       aria-selected={active}
@@ -169,11 +179,11 @@ export function CommandPalette({
                             <HighlightMatch text={hit.page.title} query={query} />
                           </span>
                           <span className="max-w-full truncate rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                            {hit.pathLabel}
+                            <HighlightMatch text={hit.pathLabel} query={query} />
                           </span>
                         </span>
                         {hit.snippet && (
-                          <span className="mt-0.5 block truncate text-xs text-[var(--text-secondary)]">
+                          <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
                             <HighlightMatch text={hit.snippet} query={query} />
                           </span>
                         )}

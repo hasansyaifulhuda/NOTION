@@ -39,8 +39,12 @@ for (const asset of ["manifest.json", "icon.svg", "icon-192.png", "icon-512.png"
 const manifest = JSON.parse(
   fs.readFileSync(path.join(root, "out", "manifest.json"), "utf8")
 );
-assert.equal(manifest.name, "cloudnote");
+assert.equal(manifest.name, "CLOUDNOTE");
+assert.equal(manifest.short_name, "CLOUDNOTE");
 assert.equal(manifest.display, "standalone");
+
+const swSource = fs.readFileSync(path.join(root, "out", "sw.js"), "utf8");
+assert.ok(swSource.includes("cloudnote-cache-v2"), "sw.js must use cloudnote-cache-v2");
 
 // Verify .agents was preserved untouched.
 assert.ok(fs.existsSync(path.join(root, ".agents")), ".agents folder must remain intact");

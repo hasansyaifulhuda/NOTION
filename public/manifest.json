@@ -1,6 +1,6 @@
 {
-  "name": "cloudnote",
-  "short_name": "cloudnote",
+  "name": "CLOUDNOTE",
+  "short_name": "CLOUDNOTE",
   "description": "",
   "lang": "id",
   "start_url": "/",
@@ -8,7 +8,7 @@
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#171614",
-  "theme_color": "#2F5D4A",
+  "theme_color": "#171614",
   "icons": [
     {
       "src": "/icon.svg",

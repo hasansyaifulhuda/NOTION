@@ -44,11 +44,23 @@ export function splitHighlightParts(text: string, rawQuery: string): HighlightPa
     }));
 }
 
+function stripSnippetMarkup(raw: string): string {
+  return raw
+    .replace(/\[color:#[0-9a-fA-F]{3,8}\]/g, "")
+    .replace(/\[\/color\]/g, "")
+    .replace(/<\/?sup>/g, "")
+    .replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/(\*\*|__|~~|\*|`|\$\$?)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function extractSnippet(content: string, query: string): string {
-  const clean = content.replace(/\s+/g, " ").trim();
+  const clean = stripSnippetMarkup(content);
   if (!clean) return "";
   if (!query) {
-    return clean.length > 96 ? `${clean.slice(0, 96)}...` : clean;
+    return clean.length > 110 ? `${clean.slice(0, 110)}...` : clean;
   }
 
   const lower = clean.toLowerCase();
@@ -60,11 +72,11 @@ function extractSnippet(content: string, query: string): string {
   }
 
   if (idx === -1) {
-    return clean.length > 96 ? `${clean.slice(0, 96)}...` : clean;
+    return clean.length > 110 ? `${clean.slice(0, 110)}...` : clean;
   }
 
-  const start = Math.max(0, idx - 28);
-  const end = Math.min(clean.length, idx + qLower.length + 68);
+  const start = Math.max(0, idx - 34);
+  const end = Math.min(clean.length, idx + qLower.length + 86);
   const prefix = start > 0 ? "..." : "";
   const suffix = end < clean.length ? "..." : "";
   return `${prefix}${clean.slice(start, end)}${suffix}`;
