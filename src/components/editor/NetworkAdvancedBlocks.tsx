@@ -28,6 +28,7 @@ import { HighlightedCodeSurface } from "@/components/editor/CodeBlockView";
 import { InlineText } from "@/components/editor/InlineText";
 import {
   AutoGrowCellTextarea,
+  isNumericCellText,
   resolveTableScale,
   TABLE_SCALE_OPTIONS,
 } from "@/components/editor/SpecialBlocks";
@@ -107,6 +108,10 @@ export function IpTableBlockView({
   const colPercents = livePercents ?? basePercents;
   const scaleConfig = resolveTableScale(block.tableScale);
   const scaleIdx = TABLE_SCALE_OPTIONS.findIndex((o) => o.value === scaleConfig.value);
+  const isTidyLayout =
+    block.tableLayoutMode === "autoFit" ||
+    block.tableLayoutMode === "equal" ||
+    block.tableLayoutMode === "compact";
   const persistedHeight =
     typeof block.customHeight === "number" && Number.isFinite(block.customHeight)
       ? Math.max(100, Math.min(1600, Math.round(block.customHeight)))
@@ -445,7 +450,9 @@ export function IpTableBlockView({
                   <th
                     key={cIdx}
                     onClick={() => isAdmin && setActiveCell({ r: 0, c: cIdx })}
-                    className={`group/th relative border-r border-[var(--border-subtle)] ${scaleConfig.cellPadClass} align-top font-semibold text-[var(--text-primary)] whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0 ${
+                    className={`group/th relative border-r border-[var(--border-subtle)] ${scaleConfig.cellPadClass} ${
+                      isTidyLayout ? "align-middle" : "align-top"
+                    } font-semibold text-[var(--text-primary)] whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0 ${
                       isHeaderEditing
                         ? "ring-1 ring-inset ring-[var(--accent)]"
                         : isAdmin
@@ -515,11 +522,16 @@ export function IpTableBlockView({
                     const isIpCol = cIdx >= 2 && cIdx <= 4;
                     const isCellEditing =
                       isAdmin && activeCell?.r === rIdx && activeCell?.c === cIdx;
+                    const alignNumeric = isTidyLayout && isNumericCellText(cell);
                     return (
                       <td
                         key={cIdx}
                         onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
-                        className={`border-r border-[var(--border-subtle)] ${scaleConfig.cellPadClass} align-top whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0 ${
+                        className={`border-r border-[var(--border-subtle)] ${scaleConfig.cellPadClass} ${
+                          isTidyLayout ? "align-middle" : "align-top"
+                        } whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0 ${
+                          alignNumeric ? "text-center tabular-nums" : "text-left"
+                        } ${
                           isCellEditing
                             ? "ring-1 ring-inset ring-[var(--accent)]"
                             : isAdmin

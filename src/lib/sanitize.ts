@@ -278,6 +278,12 @@ function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       block.tableScale === 85 || block.tableScale === 75 || block.tableScale === 65
         ? block.tableScale
         : 100;
+    block.tableLayoutMode =
+      block.tableLayoutMode === "autoFit" ||
+      block.tableLayoutMode === "equal" ||
+      block.tableLayoutMode === "compact"
+        ? block.tableLayoutMode
+        : "default";
   }
   if (block.type === "ipTable") {
     block.ipTableMode =
@@ -295,6 +301,12 @@ function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       block.tableScale === 85 || block.tableScale === 75 || block.tableScale === 65
         ? block.tableScale
         : 100;
+    block.tableLayoutMode =
+      block.tableLayoutMode === "autoFit" ||
+      block.tableLayoutMode === "equal" ||
+      block.tableLayoutMode === "compact"
+        ? block.tableLayoutMode
+        : "default";
   }
   if (block.type === "diffComparison") {
     const rawDiff =

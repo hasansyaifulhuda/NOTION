@@ -171,6 +171,87 @@ function normalizeColumnPercents(weights: number[], colCount: number): number[] 
   return safe.map((w) => (w / total) * 100);
 }
 
+export function stripInlineFormatting(raw: string): string {
+  return raw
+    .replace(/\[color:#[0-9a-fA-F]{3,8}\]/g, "")
+    .replace(/\[\/color\]/g, "")
+    .replace(/<\/?sup>/g, "")
+    .replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/(\*\*|__|~~|\*|`|\$)/g, "")
+    .replace(/\^\{([^}]+)\}/g, "$1")
+    .replace(/\^/g, "")
+    .trim();
+}
+
+export function isNumericCellText(raw: string): boolean {
+  const plain = stripInlineFormatting(raw);
+  if (!plain) return false;
+  return /^[+-]?(?:\d+(?:[.,:/-]\d+)*)(?:\s*(?:%|bit|bits|B|KB|MB|GB|bps|Kbps|Mbps|Gbps))?$/i.test(
+    plain
+  );
+}
+
+export type SmartTablePreset = "autoFit" | "equal" | "compact";
+
+export function computeSmartTablePatch(
+  block: EditorBlock,
+  preset: SmartTablePreset
+): Partial<EditorBlock> {
+  const rows = block.rows && block.rows.length > 0 ? block.rows : [["", "", ""]];
+  const colCount = Math.max(1, rows[0]?.length ?? 1);
+
+  if (preset === "equal") {
+    const equalPct = Math.round(1000 / colCount) / 10;
+    return {
+      colWidths: Array.from({ length: colCount }, () => equalPct),
+      customHeight: null,
+      tableLayoutMode: "equal",
+    };
+  }
+
+  // Measure visible character length per column so short bit/numeric columns shrink
+  // proportionally while wide explanation columns gain breathing room.
+  const rawWeights = Array.from({ length: colCount }, (_, cIdx) => {
+    let maxLineLen = 2;
+    for (const row of rows) {
+      const cellText = stripInlineFormatting(row[cIdx] ?? "");
+      for (const line of cellText.split("\n")) {
+        const len = line.trim().length;
+        if (len > maxLineLen) maxLineLen = len;
+      }
+    }
+    const clamped = Math.min(34, Math.max(3, maxLineLen));
+    return Math.pow(clamped, 0.78);
+  });
+
+  const minFloorPct = Math.min(8, Math.floor(65 / colCount));
+  let percents = normalizeColumnPercents(rawWeights, colCount);
+  percents = percents.map((p) => Math.max(minFloorPct, p));
+  const finalPercents = normalizeColumnPercents(percents, colCount).map(
+    (p) => Math.round(p * 10) / 10
+  );
+
+  if (preset === "compact") {
+    const compactScale: TableScale = colCount >= 9 ? 65 : 75;
+    return {
+      colWidths: finalPercents,
+      tableScale: compactScale,
+      customHeight: null,
+      tableLayoutMode: "compact",
+    };
+  }
+
+  const autoScale: TableScale =
+    colCount >= 9 ? 75 : colCount >= 7 ? 85 : block.tableScale ?? 100;
+  return {
+    colWidths: finalPercents,
+    tableScale: autoScale,
+    customHeight: null,
+    tableLayoutMode: "autoFit",
+  };
+}
+
 export function TableBlockView({
   block,
   isAdmin,
@@ -199,6 +280,14 @@ export function TableBlockView({
   const colPercents = livePercents ?? basePercents;
   const scaleConfig = resolveTableScale(block.tableScale);
   const scaleIdx = TABLE_SCALE_OPTIONS.findIndex((o) => o.value === scaleConfig.value);
+  const isTidyLayout =
+    block.tableLayoutMode === "autoFit" ||
+    block.tableLayoutMode === "equal" ||
+    block.tableLayoutMode === "compact";
+  const columnIsNumeric = Array.from({ length: colCount }, (_, cIdx) => {
+    const bodyCells = rows.slice(1).map((r) => (r[cIdx] ?? "").trim()).filter(Boolean);
+    return bodyCells.length > 0 && bodyCells.every((c) => isNumericCellText(c));
+  });
   const persistedHeight =
     typeof block.customHeight === "number" && Number.isFinite(block.customHeight)
       ? Math.max(100, Math.min(1600, Math.round(block.customHeight)))
@@ -557,13 +646,19 @@ export function TableBlockView({
                     {row.map((cell, cIdx) => {
                       const isCellEditing =
                         isAdmin && activeCell?.r === rIdx && activeCell?.c === cIdx;
+                      const alignNumeric =
+                        isTidyLayout &&
+                        ((!isHeader && isNumericCellText(cell)) ||
+                          (isHeader && columnIsNumeric[cIdx]));
                       return (
                         <CellTag
                           key={cIdx}
                           onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
-                          className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] ${scaleConfig.cellPadClass} align-top whitespace-normal break-words [overflow-wrap:anywhere] ${
+                          className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] ${scaleConfig.cellPadClass} ${
+                            isTidyLayout ? "align-middle" : "align-top"
+                          } whitespace-normal break-words [overflow-wrap:anywhere] ${
                             isHeader ? "bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)]" : ""
-                          } ${
+                          } ${alignNumeric ? "text-center tabular-nums" : "text-left"} ${
                             isCellEditing
                               ? "ring-1 ring-inset ring-[var(--accent)]"
                               : isAdmin
@@ -583,7 +678,9 @@ export function TableBlockView({
                               onEscape={() => setActiveCell(null)}
                               placeholder={isHeader ? `Kolom ${cIdx + 1}` : ""}
                               ariaLabel={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
-                              className="text-[inherit] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60"
+                              className={`text-[inherit] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 ${
+                                alignNumeric ? "text-center tabular-nums" : ""
+                              }`}
                             />
                           ) : (
                             <div className="min-h-[1.25em] whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
