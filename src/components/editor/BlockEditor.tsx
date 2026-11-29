@@ -22,6 +22,7 @@ import {
   Strikethrough,
   Trash2,
   Underline as UnderlineIcon,
+  X,
 } from "lucide-react";
 import {
   blocksToPlainText,
@@ -1109,54 +1110,77 @@ export function BlockEditor({
                     </button>
 
                     {insertMenuBlockId === block.id && (
-                      <div
-                        role="menu"
-                        aria-label="Sisipkan blok di bawah"
-                        className="absolute right-0 top-7 z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 shadow-xl"
-                      >
-                        <p className="border-b border-[var(--border-subtle)] px-2 pb-1.5 text-[11px] font-medium text-[var(--text-primary)]">
-                          Sisipkan blok di bawah
-                        </p>
-                        <div className="mt-1.5 max-h-72 space-y-2 overflow-y-auto">
-                          {BLOCK_MENU_GROUPS.map((group) => (
-                            <div key={group.category}>
-                              <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                                {group.category}
-                              </p>
-                              <ul className="space-y-0.5">
-                                {group.items.map((item) => {
-                                  const Icon = item.Icon;
-                                  return (
-                                    <li key={item.id}>
-                                      <button
-                                        type="button"
-                                        role="menuitem"
-                                        onMouseDown={(e) => {
-                                          e.preventDefault();
-                                          insertBlockFromCatalog(item.id, block.id);
-                                        }}
-                                        className="flex min-h-[34px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-                                      >
-                                        <Icon
-                                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
-                                          strokeWidth={1.75}
-                                          aria-hidden="true"
-                                        />
-                                        <span className="min-w-0 flex-1">
-                                          <span className="block font-medium">{item.label}</span>
-                                          <span className="block truncate text-[10px] text-[var(--text-secondary)]">
-                                            {item.description}
+                      <>
+                        <div
+                          aria-hidden="true"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setInsertMenuBlockId(null);
+                          }}
+                          className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] sm:hidden"
+                        />
+                        <div
+                          role="menu"
+                          aria-label="Sisipkan blok di bawah"
+                          className="pb-safe fixed inset-x-0 bottom-0 z-50 flex max-h-[60dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 shadow-2xl sm:absolute sm:inset-auto sm:right-0 sm:top-7 sm:z-40 sm:max-h-none sm:w-72 sm:max-w-[calc(100vw-2rem)] sm:rounded-[10px] sm:border sm:p-2 sm:shadow-xl"
+                        >
+                          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-1 pb-2 sm:px-2 sm:pb-1.5">
+                            <p className="text-xs font-semibold text-[var(--text-primary)] sm:text-[11px] sm:font-medium">
+                              Sisipkan blok di bawah
+                            </p>
+                            <button
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setInsertMenuBlockId(null);
+                              }}
+                              aria-label="Tutup menu sisipkan blok"
+                              className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] sm:hidden"
+                            >
+                              <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                            </button>
+                          </div>
+                          <div className="mt-1.5 min-h-0 flex-1 space-y-2 overflow-y-auto sm:max-h-72">
+                            {BLOCK_MENU_GROUPS.map((group) => (
+                              <div key={group.category}>
+                                <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                                  {group.category}
+                                </p>
+                                <ul className="space-y-0.5">
+                                  {group.items.map((item) => {
+                                    const Icon = item.Icon;
+                                    return (
+                                      <li key={item.id}>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            insertBlockFromCatalog(item.id, block.id);
+                                          }}
+                                          className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:min-h-[34px] sm:py-1"
+                                        >
+                                          <Icon
+                                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                                            strokeWidth={1.75}
+                                            aria-hidden="true"
+                                          />
+                                          <span className="min-w-0 flex-1">
+                                            <span className="block font-medium">{item.label}</span>
+                                            <span className="block truncate text-[10px] text-[var(--text-secondary)]">
+                                              {item.description}
+                                            </span>
                                           </span>
-                                        </span>
-                                      </button>
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            </div>
-                          ))}
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                      </div>
+                      </>
                     )}
                   </div>
                 )}
@@ -1780,7 +1804,7 @@ export function BlockEditor({
               <div
                 role="menu"
                 aria-label="Pilih warna teks"
-                className="absolute left-0 top-9 z-50 flex items-center gap-1 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-lg"
+                className="absolute left-0 top-9 z-50 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-1 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-lg"
               >
                 {NOTION_TEXT_COLORS.map((swatch) => (
                   <button

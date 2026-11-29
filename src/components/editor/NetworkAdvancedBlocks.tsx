@@ -708,7 +708,7 @@ export function DiagnosticChecklistBlockView({
                 onChange={(e) => onChange({ diagnosticTitle: e.target.value })}
                 placeholder="Judul panduan troubleshooting..."
                 aria-label="Judul checklist troubleshooting"
-                className="min-w-[160px] flex-1 bg-transparent text-sm font-semibold text-[var(--text-primary)] focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--text-primary)] focus:outline-none"
               />
             ) : (
               <h4 className="truncate text-sm font-semibold text-[var(--text-primary)]">
@@ -781,7 +781,7 @@ export function DiagnosticChecklistBlockView({
                         onChange={(e) => updateStep(step.id, { title: e.target.value })}
                         placeholder="Deskripsi langkah pengecekan..."
                         aria-label={`Deskripsi langkah ${idx + 1}`}
-                        className="min-w-[180px] flex-1 bg-transparent text-sm text-[var(--text-primary)] focus:outline-none"
+                        className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text-primary)] focus:outline-none"
                       />
                     ) : (
                       <span

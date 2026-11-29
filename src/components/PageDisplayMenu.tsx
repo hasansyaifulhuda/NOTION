@@ -136,7 +136,7 @@ export function PageDisplayMenu({
         aria-expanded={open}
         aria-label="Menu pengaturan dan utilitas"
         title="Pengaturan dan utilitas"
-        className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
       >
         <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
       </button>
@@ -455,7 +455,7 @@ export function PageDisplayMenu({
                     <span>Sampah</span>
                   </span>
                   {trashCount > 0 && (
-                    <span className="rounded-full bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                    <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
                       {trashCount}
                     </span>
                   )}

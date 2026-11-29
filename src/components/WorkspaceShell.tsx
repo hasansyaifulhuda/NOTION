@@ -25,6 +25,7 @@ import {
   Trash2,
   WifiOff,
   Wrench,
+  X,
 } from "lucide-react";
 import {
   getCurrentAuthState,
@@ -1598,21 +1599,30 @@ export function WorkspaceShell() {
           </button>
         </div>
       ) : (
-        <header className="sticky top-0 z-40 flex items-center justify-between gap-1.5 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-canvas)]/90 px-2.5 py-2 backdrop-blur-md sm:px-4 md:px-6">
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+        <header className="sticky top-0 z-40 flex items-center justify-between gap-1 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-canvas)]/90 px-2 py-2 backdrop-blur-md sm:gap-1.5 sm:px-4 md:px-6">
+          <div className="flex shrink-0 items-center gap-0.5 md:min-w-0 md:flex-1 md:shrink md:gap-1 md:overflow-hidden">
             {activePage ? (
               <>
-                {/* Mobile (< md): compact history controls */}
+                {/* Mobile (< md): Home + compact history controls, never clipped */}
                 <nav
                   aria-label="Navigasi riwayat halaman"
-                  className="flex items-center gap-1 md:hidden"
+                  className="flex shrink-0 items-center gap-0.5 md:hidden"
                 >
+                  <button
+                    type="button"
+                    onClick={navigateToHome}
+                    aria-label="Kembali ke Beranda"
+                    title="Beranda"
+                    className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:h-9 sm:w-9"
+                  >
+                    <Home className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
                   <button
                     type="button"
                     onClick={handleHistoryBack}
                     aria-label="Kembali ke halaman sebelumnya"
                     title="Kembali"
-                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:h-9 sm:w-9"
                   >
                     <ChevronLeft className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                   </button>
@@ -1622,18 +1632,9 @@ export function WorkspaceShell() {
                     onClick={handleHistoryForward}
                     aria-label="Maju ke halaman berikutnya"
                     title="Maju"
-                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                    className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 sm:h-9 sm:w-9"
                   >
                     <ChevronRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={navigateToHome}
-                    aria-label="Kembali ke Beranda"
-                    title="Beranda"
-                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <Home className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 </nav>
 
@@ -1741,7 +1742,7 @@ export function WorkspaceShell() {
                     ? "Sedang menyimpan perubahan ke database..."
                     : "Seluruh perubahan telah tersimpan"
                 }
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] sm:mr-1 sm:px-2.5"
+                className="hidden items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] sm:mr-1 sm:inline-flex sm:px-2.5"
               >
                 {saveState === "saving" ? (
                   <>
@@ -1780,7 +1781,7 @@ export function WorkspaceShell() {
                     ? "Tampil untuk pengunjung dan tersinkronisasi ke Supabase. Klik untuk ubah ke Pribadi."
                     : "Draf pribadi hanya untuk Admin. Klik untuk publikasikan."
                 }
-                className={`inline-flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-full border px-2 text-xs font-medium transition-colors sm:mr-1 sm:min-h-[32px] sm:min-w-0 sm:px-3 ${
+                className={`inline-flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-full border px-1.5 text-xs font-medium transition-colors sm:mr-1 sm:min-h-[32px] sm:min-w-0 sm:px-3 ${
                   activePage.is_published
                     ? "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent)] hover:bg-[var(--accent)]/20"
                     : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -1805,7 +1806,7 @@ export function WorkspaceShell() {
               onClick={() => setCommandOpen(true)}
               aria-label="Cari cepat (Ctrl+K)"
               title="Cari cepat (Ctrl+K)"
-              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
             >
               <Search className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -1815,7 +1816,7 @@ export function WorkspaceShell() {
               onClick={() => setToolsModalOpen(true)}
               aria-label="Buka Tools Jaringan"
               title="Tools Jaringan (Subnetting, Biner/Hexa, Bandwidth)"
-              className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:px-2.5"
+              className="flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-[6px] px-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px] sm:px-2.5"
             >
               <Wrench className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span className="hidden sm:inline">Tools</span>
@@ -1827,7 +1828,7 @@ export function WorkspaceShell() {
                 onClick={() => setTrashModalOpen(true)}
                 aria-label={`Buka Kotak Sampah (${trashedPages.length})`}
                 title={`Kotak Sampah (${trashedPages.length})`}
-                className="relative flex min-h-[36px] min-w-[36px] items-center justify-center gap-1 rounded-[6px] px-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="relative hidden min-h-[36px] min-w-[36px] items-center justify-center gap-1 rounded-[6px] px-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:flex"
               >
                 <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
                 {trashedPages.length > 0 && (
@@ -1895,7 +1896,7 @@ export function WorkspaceShell() {
               disabled={syncing}
               title="Sinkronkan ulang catatan dari Supabase"
               aria-label="Sinkronkan catatan"
-              className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60 sm:px-2.5"
+              className="flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-[6px] px-1 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60 sm:min-h-[36px] sm:min-w-[36px] sm:px-2.5"
             >
               <RefreshCw
                 className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${syncing ? "animate-spin" : ""}`}
@@ -1916,7 +1917,7 @@ export function WorkspaceShell() {
                   : "Aktifkan mode terang"
               }
               title={theme === "light" ? "Mode Gelap" : "Mode Terang"}
-              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
             >
               {theme === "light" ? (
                 <Moon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
@@ -2041,7 +2042,7 @@ export function WorkspaceShell() {
                 onClick={() => void handleLogout()}
                 aria-label="Keluar dari Mode Admin"
                 title="Keluar"
-                className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:px-2.5"
+                className="flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-[6px] px-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px] sm:px-2.5"
               >
                 <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span className="hidden sm:inline">Keluar</span>
@@ -2052,7 +2053,7 @@ export function WorkspaceShell() {
                 onClick={() => setLoginModalOpen(true)}
                 aria-label="Masuk Mode Admin"
                 title="Masuk Admin"
-                className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-2 text-xs font-medium text-[var(--accent-contrast)] transition-colors hover:bg-[var(--accent-hover)] sm:px-3"
+                className="flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-1.5 text-xs font-medium text-[var(--accent-contrast)] transition-colors hover:bg-[var(--accent-hover)] sm:min-h-[36px] sm:min-w-[36px] sm:px-3"
               >
                 <Lock className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span className="hidden sm:inline">Masuk</span>
@@ -2239,57 +2240,77 @@ export function WorkspaceShell() {
                       </button>
 
                       {addBlockMenuOpen && (
-                        <div
-                          role="menu"
-                          aria-label="Pilih blok baru"
-                          className="absolute right-0 top-full z-40 mt-1.5 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 shadow-lg"
-                        >
-                          <div className="max-h-80 space-y-2.5 overflow-y-auto">
-                            {BLOCK_MENU_GROUPS.map((group) => (
-                              <div key={group.category}>
-                                <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                                  {group.category}
-                                </p>
-                                <ul className="space-y-0.5">
-                                  {group.items.map((item) => {
-                                    const Icon = item.Icon;
-                                    return (
-                                      <li key={item.id}>
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          onClick={() => {
-                                            setAddBlockMenuOpen(false);
-                                            window.dispatchEvent(
-                                              new CustomEvent("shanz:add-editor-block", {
-                                                detail: { blockType: item.id },
-                                              })
-                                            );
-                                          }}
-                                          className="flex min-h-[36px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-                                        >
-                                          <Icon
-                                            className="h-4 w-4 shrink-0 text-[var(--accent)]"
-                                            strokeWidth={1.75}
-                                            aria-hidden="true"
-                                          />
-                                          <span className="min-w-0 flex-1">
-                                            <span className="block font-medium">
-                                              {item.label}
+                        <>
+                          <div
+                            aria-hidden="true"
+                            onClick={() => setAddBlockMenuOpen(false)}
+                            className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] sm:hidden"
+                          />
+                          <div
+                            role="menu"
+                            aria-label="Pilih blok baru"
+                            className="pb-safe fixed inset-x-0 bottom-0 z-50 flex max-h-[60dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 shadow-2xl sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:z-40 sm:mt-1.5 sm:max-h-none sm:w-72 sm:max-w-[calc(100vw-2rem)] sm:rounded-[10px] sm:border sm:p-2 sm:shadow-lg"
+                          >
+                            <div className="mb-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 sm:hidden">
+                              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                Tambah Blok
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setAddBlockMenuOpen(false)}
+                                aria-label="Tutup menu tambah blok"
+                                className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                              >
+                                <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                              </button>
+                            </div>
+                            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto sm:max-h-80">
+                              {BLOCK_MENU_GROUPS.map((group) => (
+                                <div key={group.category}>
+                                  <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                                    {group.category}
+                                  </p>
+                                  <ul className="space-y-0.5">
+                                    {group.items.map((item) => {
+                                      const Icon = item.Icon;
+                                      return (
+                                        <li key={item.id}>
+                                          <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              setAddBlockMenuOpen(false);
+                                              window.dispatchEvent(
+                                                new CustomEvent("shanz:add-editor-block", {
+                                                  detail: { blockType: item.id },
+                                                })
+                                              );
+                                            }}
+                                            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:min-h-[36px]"
+                                          >
+                                            <Icon
+                                              className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                                              strokeWidth={1.75}
+                                              aria-hidden="true"
+                                            />
+                                            <span className="min-w-0 flex-1">
+                                              <span className="block font-medium">
+                                                {item.label}
+                                              </span>
+                                              <span className="block truncate text-[11px] text-[var(--text-secondary)]">
+                                                {item.description}
+                                              </span>
                                             </span>
-                                            <span className="block truncate text-[11px] text-[var(--text-secondary)]">
-                                              {item.description}
-                                            </span>
-                                          </span>
-                                        </button>
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              </div>
-                            ))}
+                                          </button>
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                        </div>
+                        </>
                       )}
                     </div>
                   )

@@ -314,15 +314,20 @@ export function SlashCommandMenu({
     <div
       role="listbox"
       aria-label="Menu sisipkan blok"
-      style={{ top: position.top, left: position.left }}
-      className="absolute z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-lg"
+      style={
+        {
+          "--slash-top": `${position.top}px`,
+          "--slash-left": `${Math.max(8, position.left)}px`,
+        } as React.CSSProperties
+      }
+      className="pb-safe fixed inset-x-0 bottom-0 z-50 flex max-h-[60dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 shadow-2xl sm:absolute sm:inset-auto sm:z-40 sm:max-h-none sm:w-72 sm:max-w-[calc(100vw-2rem)] sm:rounded-[10px] sm:border sm:p-1.5 sm:shadow-lg sm:[left:var(--slash-left)] sm:[top:var(--slash-top)]"
     >
       {items.length === 0 ? (
         <p className="px-3 py-2 text-xs text-[var(--text-secondary)]">
           Tidak ada blok yang cocok.
         </p>
       ) : (
-        <ul className="max-h-72 overflow-y-auto space-y-0.5">
+        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto sm:max-h-72">
           {items.map((item, idx) => {
             const Icon = item.Icon;
             const active = idx === selectedIndex;

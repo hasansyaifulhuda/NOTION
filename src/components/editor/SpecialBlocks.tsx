@@ -514,7 +514,7 @@ export function DriveAttachmentBlockView({
             onChange={(e) => setDraftName(e.target.value)}
             placeholder="Nama dokumen (mis. Modul Jaringan.pdf)"
             aria-label="Nama dokumen PDF"
-            className="h-8 min-w-[160px] flex-1 rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)]"
+            className="h-8 min-w-0 flex-1 rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] sm:min-w-[160px]"
           />
           <input
             type="url"
@@ -522,7 +522,7 @@ export function DriveAttachmentBlockView({
             onChange={(e) => setDraftUrl(e.target.value)}
             placeholder="Tempel tautan PDF atau Google Drive..."
             aria-label="Tautan PDF atau Google Drive"
-            className="h-8 min-w-[220px] flex-[2] rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)]"
+            className="h-8 w-full min-w-0 flex-[2] rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] sm:w-auto sm:min-w-[200px]"
           />
           <button
             type="submit"
@@ -759,7 +759,7 @@ export function BookmarkBlockView({
             onChange={(e) => setDraftUrl(e.target.value)}
             placeholder="Tempel URL website eksternal (mis. https://docs.mikrotik.com)..."
             aria-label="Alamat URL bookmark"
-            className="min-h-[36px] min-w-[200px] flex-1 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)]"
+            className="min-h-[36px] w-full min-w-0 flex-1 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)] sm:w-auto sm:min-w-[180px]"
           />
           <button
             type="button"

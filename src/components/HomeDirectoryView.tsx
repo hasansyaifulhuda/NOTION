@@ -164,7 +164,7 @@ function FolderActionMenu({
           role="menu"
           aria-label={`Menu aksi ${folder.title}`}
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-0 top-8 z-40 w-56 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-xl"
+          className="absolute right-0 top-8 z-40 w-56 max-w-[calc(100vw-2rem)] rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-xl"
         >
           {categories.length > 0 && (
             <div>
