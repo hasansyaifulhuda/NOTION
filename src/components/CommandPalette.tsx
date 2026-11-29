@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { searchWorkspacePages, splitHighlightParts } from "@/lib/search";
 import type { WorkspacePage } from "@/types/workspace";
 import { PageIcon } from "@/components/PageIcon";
@@ -41,8 +42,16 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: inputRef,
+    onClose,
+  });
 
   const results = useMemo(
     () => searchWorkspacePages(pages, query, 10),
@@ -53,7 +62,6 @@ export function CommandPalette({
     if (!open) return;
     setQuery("");
     setSelectedIndex(0);
-    inputRef.current?.focus();
   }, [open]);
 
   useEffect(() => {
@@ -102,6 +110,8 @@ export function CommandPalette({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="Pencarian cepat halaman"
@@ -120,7 +130,9 @@ export function CommandPalette({
           <input
             ref={inputRef}
             id="command-palette-input"
+            name="command-palette-query"
             type="text"
+            autoComplete="off"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Cari folder, judul materi, atau isi blok/kode..."

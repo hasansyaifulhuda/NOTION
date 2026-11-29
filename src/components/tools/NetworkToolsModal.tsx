@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Binary,
   Check,
@@ -13,6 +13,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import {
   calculateBandwidthConversion,
   convertNetworkNumber,
@@ -78,14 +79,24 @@ export function NetworkToolsModal({
   const [fileSize, setFileSize] = useState("1");
   const [fileUnit, setFileUnit] = useState<FileSizeUnit>("GB");
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const subnetInputRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: subnetInputRef,
+    onClose,
+  });
+
   useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const subnetResult = useMemo(
     () =>
@@ -111,8 +122,12 @@ export function NetworkToolsModal({
     try {
       await navigator.clipboard?.writeText(text);
       setCopiedRow(label);
-      window.setTimeout(() => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
         setCopiedRow((prev) => (prev === label ? null : prev));
+        copyTimerRef.current = null;
       }, 1500);
     } catch {
       // Ignore clipboard denials.
@@ -190,6 +205,8 @@ export function NetworkToolsModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:p-4"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] shadow-xl"
       >
@@ -310,9 +327,11 @@ export function NetworkToolsModal({
                     : "Alamat IPv6 / Prefix (128-bit)"}
                 </label>
                 <input
+                  ref={subnetInputRef}
                   id="shanz-subnet-input"
+                  name="subnet-cidr"
                   type="text"
-                  autoFocus
+                  autoComplete="off"
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"
@@ -433,7 +452,9 @@ export function NetworkToolsModal({
                 </label>
                 <input
                   id="shanz-radix-input"
+                  name="radix-value"
                   type="text"
+                  autoComplete="off"
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"
@@ -461,7 +482,9 @@ export function NetworkToolsModal({
                   <div className="mt-1.5 flex gap-1.5">
                     <input
                       id="shanz-bw-speed"
+                      name="bandwidth-speed"
                       type="text"
+                      autoComplete="off"
                       inputMode="decimal"
                       value={bwValue}
                       onChange={(e) => setBwValue(e.target.value)}
@@ -469,6 +492,8 @@ export function NetworkToolsModal({
                       className="font-code min-h-[40px] min-w-0 flex-1 rounded-[8px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:bg-[var(--bg-canvas)] focus:outline-none"
                     />
                     <select
+                      id="shanz-bw-unit"
+                      name="bandwidth-unit"
                       aria-label="Satuan bandwidth"
                       value={bwUnit}
                       onChange={(e) => setBwUnit(e.target.value as BandwidthUnit)}
@@ -492,7 +517,9 @@ export function NetworkToolsModal({
                   <div className="mt-1.5 flex gap-1.5">
                     <input
                       id="shanz-bw-file"
+                      name="transfer-file-size"
                       type="text"
+                      autoComplete="off"
                       inputMode="decimal"
                       value={fileSize}
                       onChange={(e) => setFileSize(e.target.value)}
@@ -500,6 +527,8 @@ export function NetworkToolsModal({
                       className="font-code min-h-[40px] min-w-0 flex-1 rounded-[8px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:bg-[var(--bg-canvas)] focus:outline-none"
                     />
                     <select
+                      id="shanz-bw-file-unit"
+                      name="transfer-file-unit"
                       aria-label="Satuan ukuran file"
                       value={fileUnit}
                       onChange={(e) => setFileUnit(e.target.value as FileSizeUnit)}

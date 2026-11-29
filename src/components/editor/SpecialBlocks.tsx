@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   Download,
   ExternalLink,
@@ -128,12 +128,17 @@ export function AutoGrowCellTextarea({
     }
   }, [autoFocus]);
 
+  const cellFieldId = useId();
+
   return (
     <textarea
       ref={(el) => {
         internalRef.current = el;
         textareaRef?.(el);
       }}
+      id={cellFieldId}
+      name={cellFieldId}
+      autoComplete="off"
       rows={1}
       value={value}
       placeholder={placeholder}
@@ -586,6 +591,8 @@ export function TableBlockView({
               <Minus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
             </button>
             <select
+              id={`table-scale-${block.id}`}
+              name={`table-scale-${block.id}`}
               aria-label="Pilih skala ukuran tabel"
               value={scaleConfig.value}
               onChange={(e) => {
@@ -868,7 +875,10 @@ export function DriveAttachmentBlockView({
             <div className="flex flex-wrap items-center gap-1.5">
               {isAdmin && onChange ? (
                 <input
+                  id={`drive-att-name-${block.id}`}
+                  name={`drive-att-name-${block.id}`}
                   type="text"
+                  autoComplete="off"
                   value={block.name ?? ""}
                   onChange={(e) => onChange({ name: e.target.value })}
                   placeholder="Nama file lampiran..."
@@ -890,7 +900,10 @@ export function DriveAttachmentBlockView({
 
             {isAdmin && onChange ? (
               <input
+                id={`drive-att-desc-${block.id}`}
+                name={`drive-att-desc-${block.id}`}
                 type="text"
+                autoComplete="off"
                 value={block.description ?? ""}
                 onChange={(e) => onChange({ description: e.target.value })}
                 placeholder="Deskripsi singkat file (opsional, mis. Lab Packet Tracer VLAN)..."
@@ -1017,7 +1030,10 @@ export function DriveAttachmentBlockView({
           className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5"
         >
           <input
+            id={`drive-pdf-name-${block.id}`}
+            name={`drive-pdf-name-${block.id}`}
             type="text"
+            autoComplete="off"
             value={draftName}
             onChange={(e) => setDraftName(e.target.value)}
             placeholder="Nama dokumen (mis. Modul Jaringan.pdf)"
@@ -1025,7 +1041,10 @@ export function DriveAttachmentBlockView({
             className="h-8 min-w-0 flex-1 rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] sm:min-w-[160px]"
           />
           <input
+            id={`drive-pdf-url-${block.id}`}
+            name={`drive-pdf-url-${block.id}`}
             type="url"
+            autoComplete="off"
             value={draftUrl}
             onChange={(e) => setDraftUrl(e.target.value)}
             placeholder="Tempel tautan PDF atau Google Drive..."
@@ -1261,7 +1280,10 @@ export function BookmarkBlockView({
       >
         <div className="flex flex-wrap items-center gap-2">
           <input
+            id={`bookmark-url-${block.id}`}
+            name={`bookmark-url-${block.id}`}
             type="text"
+            autoComplete="off"
             autoFocus
             value={draftUrl}
             onChange={(e) => setDraftUrl(e.target.value)}
@@ -1286,7 +1308,10 @@ export function BookmarkBlockView({
 
         <div className="grid gap-2 sm:grid-cols-2">
           <input
+            id={`bookmark-title-${block.id}`}
+            name={`bookmark-title-${block.id}`}
             type="text"
+            autoComplete="off"
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
             placeholder="Judul halaman (otomatis jika dikosongkan)"
@@ -1294,7 +1319,10 @@ export function BookmarkBlockView({
             className="min-h-[36px] rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)]"
           />
           <input
+            id={`bookmark-desc-${block.id}`}
+            name={`bookmark-desc-${block.id}`}
             type="text"
+            autoComplete="off"
             value={draftDesc}
             onChange={(e) => setDraftDesc(e.target.value)}
             placeholder="Deskripsi singkat website (opsional)"

@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { sanitizeImageUrl } from "@/lib/sanitize";
 
 const IconColorPicker = dynamic(
@@ -233,7 +234,15 @@ export function IconPickerModal({
   const [query, setQuery] = useState("");
   const [draftName, setDraftName] = useState<string>(initialSpec?.name ?? "Folder");
   const [draftColor, setDraftColor] = useState<string | null>(initialSpec?.color ?? null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: searchRef,
+    onClose,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -245,18 +254,8 @@ export function IconPickerModal({
       setTab("emoji");
     } else {
       setTab("lucide");
-      window.requestAnimationFrame(() => searchRef.current?.focus());
     }
   }, [open, currentIcon]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -277,6 +276,8 @@ export function IconPickerModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="icon-picker-title"
@@ -356,7 +357,9 @@ export function IconPickerModal({
               <input
                 ref={searchRef}
                 id="icon-search-input"
+                name="icon-search"
                 type="text"
+                autoComplete="off"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Cari ikon (mis. Terminal, Router, Network, Server)..."

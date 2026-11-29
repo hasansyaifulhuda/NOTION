@@ -190,7 +190,10 @@ export function SubpageDatabaseView({
               aria-hidden="true"
             />
             <input
+              id="subpage-filter-text"
+              name="subpage-filter-text"
               type="text"
+              autoComplete="off"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               placeholder="Filter sub-halaman..."
@@ -200,6 +203,8 @@ export function SubpageDatabaseView({
           </div>
 
           <select
+            id="subpage-status-filter"
+            name="subpage-status-filter"
             value={statusFilter}
             onChange={(e) =>
               setStatusFilter(e.target.value as KanbanStatus | "all")
@@ -303,6 +308,7 @@ export function SubpageDatabaseView({
                             </label>
                             <select
                               id={`kanban-status-${item.id}`}
+                              name={`kanban-status-${item.id}`}
                               value={col.status}
                               onChange={(e) =>
                                 onChangeSubpageStatus(

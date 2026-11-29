@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -11,6 +11,7 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import {
   createDriveSubfolder,
   formatFileSize,
@@ -67,6 +68,14 @@ export function DriveFolderPickerModal({
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    onClose,
+    closeOnEscape: !uploading,
+  });
 
   const fileParts = useMemo(
     () => files.map((file) => splitFileName(file.name)),
@@ -97,15 +106,7 @@ export function DriveFolderPickerModal({
     setFolderError(null);
     setFileStems(files.map((file) => splitFileName(file.name).stem));
     void loadFolders();
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !uploading) {
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, files, uploading, loadFolders, onClose]);
+  }, [open, files, loadFolders]);
 
   const filteredFolders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -156,6 +157,8 @@ export function DriveFolderPickerModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="drive-folder-picker-title"
@@ -210,7 +213,9 @@ export function DriveFolderPickerModal({
                     </label>
                     <input
                       id={`drive-rename-${idx}`}
+                      name={`drive-rename-${idx}`}
                       type="text"
+                      autoComplete="off"
                       disabled={uploading}
                       value={fileStems[idx] ?? parts.stem}
                       onChange={(e) =>
@@ -245,7 +250,10 @@ export function DriveFolderPickerModal({
               aria-hidden="true"
             />
             <input
+              id="drive-folder-search"
+              name="drive-folder-search"
               type="text"
+              autoComplete="off"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama folder..."
@@ -284,7 +292,10 @@ export function DriveFolderPickerModal({
             className="mt-2.5 flex items-center gap-2"
           >
             <input
+              id="drive-new-folder-name"
+              name="drive-new-folder-name"
               type="text"
+              autoComplete="off"
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
               placeholder="Nama folder baru (mis. Linux, Cisco)..."

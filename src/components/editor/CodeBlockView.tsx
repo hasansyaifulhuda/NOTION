@@ -109,6 +109,7 @@ export const HighlightedCodeSurface = memo(function HighlightedCodeSurface({
   onChangeCode: (nextCode: string) => void;
 }) {
   const lines = useMemo(() => code.split("\n"), [code]);
+  const fieldId = useId();
   const highlightedLines = useMemo(
     () => lines.map((line) => highlightCodeLine(line, language)),
     [lines, language]
@@ -190,6 +191,9 @@ export const HighlightedCodeSurface = memo(function HighlightedCodeSurface({
 
           {isAdmin && (
             <textarea
+              id={fieldId}
+              name={fieldId}
+              autoComplete="off"
               value={code}
               spellCheck={false}
               autoCapitalize="off"
@@ -485,6 +489,8 @@ export const CodeBlockView = memo(function CodeBlockView({
             <div className="flex items-center gap-1.5">
               <Code2 className="h-3.5 w-3.5 text-[#b8b1a3]" strokeWidth={1.75} aria-hidden="true" />
               <select
+                id={`code-lang-${block.id}`}
+                name={`code-lang-${block.id}`}
                 aria-label="Bahasa pemrograman"
                 value={
                   PROGRAMMING_LANGUAGES.some((opt) => opt.value === lang) ? lang : ""

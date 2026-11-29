@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Search, Upload, X } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { sanitizeImageUrl } from "@/lib/sanitize";
 import { isGDriveConfigured, uploadMediaViaOAuth } from "@/lib/storage/gdrive";
 import type { FolderContentSection } from "@/types/workspace";
@@ -84,8 +85,17 @@ export function MaterialFormModal({
   const [uploadingIcon, setUploadingIcon] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
+  const dialogRef = useRef<HTMLFormElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: titleInputRef,
+    onClose,
+    closeOnEscape: !uploadingIcon,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -105,20 +115,12 @@ export function MaterialFormModal({
     } else {
       setTab("lucide");
     }
-    window.requestAnimationFrame(() => {
-      titleInputRef.current?.focus();
-      if (mode === "edit") titleInputRef.current?.select();
-    });
-  }, [open, mode, kind, initialTitle, initialIcon, initialSectionId]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !uploadingIcon) onClose();
+    if (mode === "edit") {
+      window.requestAnimationFrame(() => {
+        titleInputRef.current?.select();
+      });
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, uploadingIcon, onClose]);
+  }, [open, mode, kind, initialTitle, initialIcon, initialSectionId]);
 
   const filteredIcons = useMemo(() => {
     const q = iconQuery.trim().toLowerCase();
@@ -191,6 +193,8 @@ export function MaterialFormModal({
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
     >
       <form
+        ref={dialogRef}
+        tabIndex={-1}
         onSubmit={handleFormSubmit}
         onClick={(e) => e.stopPropagation()}
         className="pb-safe flex max-h-[90dvh] w-full max-w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] shadow-xl sm:max-w-md sm:rounded-[12px] sm:border"
@@ -237,8 +241,9 @@ export function MaterialFormModal({
               <input
                 ref={titleInputRef}
                 id="shanz-material-title-input"
+                name="material-title"
                 type="text"
-                autoFocus
+                autoComplete="off"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={
@@ -261,6 +266,7 @@ export function MaterialFormModal({
               </label>
               <select
                 id="shanz-material-section-select"
+                name="material-section-id"
                 value={selectedSectionId}
                 onChange={(e) => setSelectedSectionId(e.target.value)}
                 className="mt-1.5 min-h-[38px] w-full rounded-[8px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:bg-[var(--bg-canvas)] focus:outline-none"
@@ -331,7 +337,10 @@ export function MaterialFormModal({
                     aria-hidden="true"
                   />
                   <input
+                    id="shanz-material-icon-search"
+                    name="material-icon-search"
                     type="text"
+                    autoComplete="off"
                     value={iconQuery}
                     onChange={(e) => setIconQuery(e.target.value)}
                     placeholder="Cari ikon (Terminal, Network, Router, Server)..."
@@ -405,8 +414,11 @@ export function MaterialFormModal({
               <div className="mt-3 space-y-2.5">
                 <input
                   ref={fileInputRef}
+                  id="shanz-material-icon-file"
+                  name="material-icon-file"
                   type="file"
                   accept="image/*"
+                  aria-label="Pilih gambar ikon kustom"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = "";
@@ -435,7 +447,10 @@ export function MaterialFormModal({
 
                 <div className="flex items-center gap-1.5">
                   <input
+                    id="shanz-material-icon-url"
+                    name="material-icon-url"
                     type="url"
+                    autoComplete="off"
                     value={customUrl}
                     onChange={(e) => setCustomUrl(e.target.value)}
                     placeholder="Atau tempel URL gambar ikon HTTPS..."

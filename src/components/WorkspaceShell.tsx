@@ -41,6 +41,7 @@ import {
   getAllPageMarks,
   getCachedPages,
   getDevicePreference,
+  mergeRemotePageSummaries,
   removeCachedPage,
   replaceCachedPages,
   resetAllDeviceMarks,
@@ -52,7 +53,9 @@ import {
   buildSlug,
   createRemotePage,
   deleteRemotePagePermanently,
+  fetchRemotePageContent,
   fetchRemotePages,
+  fetchRemotePageSummaries,
   isSupabaseConfigured,
   updateRemotePage,
 } from "@/lib/storage/supabase";
@@ -233,10 +236,14 @@ export function WorkspaceShell() {
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [loadingContentPageId, setLoadingContentPageId] = useState<string | null>(null);
   const [readingProgress, setReadingProgress] = useState(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const lastSyncAtRef = useRef(0);
+  const inFlightContentFetchesRef = useRef<Map<string, Promise<WorkspacePage | null>>>(
+    new Map()
+  );
   const pageSyncSeqRef = useRef<Map<string, number>>(new Map());
   const saveTimersRef = useRef<Map<string, number>>(new Map());
   const pendingPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
@@ -310,6 +317,84 @@ export function WorkspaceShell() {
     navigateToTarget(null, undefined, "push");
   }, [navigateToTarget]);
 
+  const ensurePageContentLoaded = useCallback(
+    async (pageId: string): Promise<WorkspacePage | null> => {
+      const current = pagesRef.current.find((p) => p.id === pageId) ?? null;
+      if (!current) return null;
+      if (current.content_loaded !== false) return current;
+      if (
+        !isSupabaseConfigured() ||
+        (typeof navigator !== "undefined" && !navigator.onLine)
+      ) {
+        return current;
+      }
+
+      const existingPromise = inFlightContentFetchesRef.current.get(pageId);
+      if (existingPromise) return existingPromise;
+
+      setLoadingContentPageId(pageId);
+      const task = (async () => {
+        try {
+          const payload = await fetchRemotePageContent(pageId);
+          if (!payload) return current;
+          let hydratedPage: WorkspacePage | null = null;
+          setPages((prev) => {
+            const next = prev.map((item) => {
+              if (item.id !== pageId) return item;
+              hydratedPage = {
+                ...item,
+                content_md: payload.content_md,
+                blocks: payload.blocks,
+                updated_at: payload.updated_at,
+                content_loaded: true,
+              };
+              return hydratedPage;
+            });
+            saveOfflinePagesSnapshot(next);
+            return next;
+          });
+          if (hydratedPage) {
+            await upsertCachedPage(hydratedPage);
+            setSidePeekPage((prev) =>
+              prev && prev.id === pageId ? hydratedPage : prev
+            );
+          }
+          return hydratedPage ?? current;
+        } catch (error) {
+          setErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "Gagal memuat isi halaman dari Database."
+          );
+          return current;
+        } finally {
+          inFlightContentFetchesRef.current.delete(pageId);
+          setLoadingContentPageId((prev) => (prev === pageId ? null : prev));
+        }
+      })();
+
+      inFlightContentFetchesRef.current.set(pageId, task);
+      return task;
+    },
+    []
+  );
+
+  const ensureAllPagesLoaded = useCallback(async (): Promise<WorkspacePage[]> => {
+    const hasUnloaded = pagesRef.current.some((p) => p.content_loaded === false);
+    if (
+      !hasUnloaded ||
+      !isSupabaseConfigured() ||
+      (typeof navigator !== "undefined" && !navigator.onLine)
+    ) {
+      return pagesRef.current;
+    }
+    const fullPages = await fetchRemotePages(authRoleRef.current === "admin");
+    await replaceCachedPages(fullPages);
+    saveOfflinePagesSnapshot(fullPages);
+    setPages(fullPages);
+    return fullPages;
+  }, []);
+
   const syncFromSupabase = useCallback(
     async (includeDrafts: boolean, silent = false) => {
       if (!isSupabaseConfigured()) {
@@ -337,7 +422,7 @@ export function WorkspaceShell() {
         setErrorMessage(null);
       }
       try {
-        const remote = await fetchRemotePages(includeDrafts);
+        const remote = await fetchRemotePageSummaries(includeDrafts);
         // Never overwrite active local typing if edits began while a silent sync was in flight.
         if (
           silent &&
@@ -387,15 +472,15 @@ export function WorkspaceShell() {
             ? remote.filter((item) => !expiredIds.has(item.id))
             : remote;
 
-        await replaceCachedPages(cleanedRemote);
-        saveOfflinePagesSnapshot(cleanedRemote);
-        setPages(cleanedRemote);
+        const mergedRemote = await mergeRemotePageSummaries(cleanedRemote);
+        saveOfflinePagesSnapshot(mergedRemote);
+        setPages(mergedRemote);
         setIsOffline(false);
         lastSyncAtRef.current = Date.now();
 
-        const remoteById = new Map(cleanedRemote.map((item) => [item.id, item]));
+        const remoteById = new Map(mergedRemote.map((item) => [item.id, item]));
         const roleForSync: AccessRole = includeDrafts ? "admin" : "guest";
-        const accessible = cleanedRemote.filter((item) =>
+        const accessible = mergedRemote.filter((item) =>
           isPageAccessibleToRole(item, remoteById, roleForSync)
         );
         const urlSlug =
@@ -692,6 +777,19 @@ export function WorkspaceShell() {
     () => (activePage ? isFolderPage(activePage) : false),
     [activePage]
   );
+
+  // Lazy-load full blocks/content payload only when the user actually opens or peeks a page.
+  useEffect(() => {
+    if (activePage && !activePageIsFolder && activePage.content_loaded === false) {
+      void ensurePageContentLoaded(activePage.id);
+    }
+  }, [activePage, activePageIsFolder, ensurePageContentLoaded]);
+
+  useEffect(() => {
+    if (sidePeekPage && sidePeekPage.content_loaded === false) {
+      void ensurePageContentLoaded(sidePeekPage.id);
+    }
+  }, [sidePeekPage, ensurePageContentLoaded]);
 
   const activeAncestors = useMemo(
     () => (activePage ? getAncestorChain(activePage, pagesById) : []),
@@ -1012,10 +1110,14 @@ export function WorkspaceShell() {
         getItemGroupSectionId(p) === section.id
     );
     for (const child of affectedChildren) {
-      const nextChildBlocks = mergePageDocMeta(child.blocks, {
+      const hydratedChild =
+        child.content_loaded === false
+          ? (await ensurePageContentLoaded(child.id)) ?? child
+          : child;
+      const nextChildBlocks = mergePageDocMeta(hydratedChild.blocks, {
         group_section_id: undefined,
       });
-      await persistAdminPatch(child, { blocks: nextChildBlocks }, "");
+      await persistAdminPatch(hydratedChild, { blocks: nextChildBlocks }, "");
     }
     const nextSections = getFolderContentSections(activePage).filter(
       (s) => s.id !== section.id
@@ -2286,7 +2388,10 @@ export function WorkspaceShell() {
               {effectiveRole === "admin" ? (
                 <input
                   ref={titleInputRef}
+                  id={`page-title-${activePage.id}`}
+                  name="page-title"
                   type="text"
+                  autoComplete="off"
                   value={activePage.title}
                   onChange={(event) =>
                     handleTitleChange(activePage, event.target.value)
@@ -2503,48 +2608,62 @@ export function WorkspaceShell() {
             ) : (
               <>
                 <div className="mt-6">
-                  <BlockEditor
-                    key={activePage.id}
-                    page={activePage}
-                    allPages={contentPages}
-                    role={effectiveRole}
-                    fontClass={canvasFontClass}
-                    textSizeClass={canvasTextSizeClass}
-                    localHighlights={activeMark.local_highlights ?? []}
-                    onSaveContent={handleSaveEditorContent}
-                    onSaveHighlight={async (text) => {
-                      const next = [
-                        {
-                          id: crypto.randomUUID(),
-                          text,
-                          created_at: new Date().toISOString(),
-                        },
-                        ...(activeMark.local_highlights ?? []),
-                      ];
-                      await updateMark(activePage.id, { local_highlights: next });
-                    }}
-                    onDeleteHighlight={async (id) => {
-                      const next = (activeMark.local_highlights ?? []).filter(
-                        (item) => item.id !== id
-                      );
-                      await updateMark(activePage.id, { local_highlights: next });
-                    }}
-                    onSelectPageById={(id) => {
-                      const target = pagesById.get(id);
-                      if (target && !target.deleted_at) {
-                        setSidePeekPage(target);
-                      } else {
-                        navigateToPage(id);
+                  {activePage.content_loaded === false &&
+                  loadingContentPageId === activePage.id ? (
+                    <div
+                      role="status"
+                      aria-label="Memuat isi catatan"
+                      className="space-y-3 py-4"
+                    >
+                      <div className="shanz-skeleton h-5 w-2/3 rounded-[6px]" />
+                      <div className="shanz-skeleton h-4 w-full rounded-[6px]" />
+                      <div className="shanz-skeleton h-4 w-5/6 rounded-[6px]" />
+                      <div className="shanz-skeleton h-28 w-full rounded-[8px]" />
+                    </div>
+                  ) : (
+                    <BlockEditor
+                      key={activePage.id}
+                      page={activePage}
+                      allPages={contentPages}
+                      role={effectiveRole}
+                      fontClass={canvasFontClass}
+                      textSizeClass={canvasTextSizeClass}
+                      localHighlights={activeMark.local_highlights ?? []}
+                      onSaveContent={handleSaveEditorContent}
+                      onSaveHighlight={async (text) => {
+                        const next = [
+                          {
+                            id: crypto.randomUUID(),
+                            text,
+                            created_at: new Date().toISOString(),
+                          },
+                          ...(activeMark.local_highlights ?? []),
+                        ];
+                        await updateMark(activePage.id, { local_highlights: next });
+                      }}
+                      onDeleteHighlight={async (id) => {
+                        const next = (activeMark.local_highlights ?? []).filter(
+                          (item) => item.id !== id
+                        );
+                        await updateMark(activePage.id, { local_highlights: next });
+                      }}
+                      onSelectPageById={(id) => {
+                        const target = pagesById.get(id);
+                        if (target && !target.deleted_at) {
+                          setSidePeekPage(target);
+                        } else {
+                          navigateToPage(id);
+                        }
+                      }}
+                      onRequestCreateSubpage={() =>
+                        handleCreateMaterial(
+                          activePage.parent_id ?? activePage.id,
+                          activePage.is_published
+                        )
                       }
-                    }}
-                    onRequestCreateSubpage={() =>
-                      handleCreateMaterial(
-                        activePage.parent_id ?? activePage.id,
-                        activePage.is_published
-                      )
-                    }
-                    onNotify={(msg) => setSyncMessage(msg)}
-                  />
+                      onNotify={(msg) => setSyncMessage(msg)}
+                    />
+                  )}
                 </div>
 
                 <SiblingPageNav
@@ -2662,14 +2781,30 @@ export function WorkspaceShell() {
                 sectionId
               );
             } else {
-              const nextBlocks = mergePageDocMeta(materialModal.page.blocks, {
-                group_section_id: sectionId,
-              });
-              void persistAdminPatch(
-                materialModal.page,
-                { title, icon, blocks: nextBlocks },
-                `"${title}" diperbarui.`
-              );
+              const targetPage = materialModal.page;
+              const currentSectionId = getItemGroupSectionId(targetPage);
+              if (sectionId !== currentSectionId) {
+                void (async () => {
+                  const hydrated =
+                    targetPage.content_loaded === false
+                      ? (await ensurePageContentLoaded(targetPage.id)) ?? targetPage
+                      : targetPage;
+                  const nextBlocks = mergePageDocMeta(hydrated.blocks, {
+                    group_section_id: sectionId,
+                  });
+                  await persistAdminPatch(
+                    hydrated,
+                    { title, icon, blocks: nextBlocks },
+                    `"${title}" diperbarui.`
+                  );
+                })();
+              } else {
+                void persistAdminPatch(
+                  targetPage,
+                  { title, icon },
+                  `"${title}" diperbarui.`
+                );
+              }
             }
           }}
           onClose={() => setMaterialModal(null)}
@@ -2714,6 +2849,7 @@ export function WorkspaceShell() {
           open={backupModalOpen}
           pages={pages}
           activePage={activePage}
+          onEnsureFullPages={ensureAllPagesLoaded}
           onRestorePages={handleRestoreBackupPages}
           onClose={() => setBackupModalOpen(false)}
         />

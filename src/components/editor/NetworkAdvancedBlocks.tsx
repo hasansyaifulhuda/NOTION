@@ -363,6 +363,8 @@ export function IpTableBlockView({
                   <Minus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
                 </button>
                 <select
+                  id={`ip-table-scale-${block.id}`}
+                  name={`ip-table-scale-${block.id}`}
                   aria-label="Pilih skala ukuran tabel alokasi IP"
                   value={scaleConfig.value}
                   onChange={(e) =>
@@ -678,6 +680,8 @@ export function DiffComparisonBlockView({
 
         {isAdmin ? (
           <select
+            id={`diff-syntax-${block.id}`}
+            name={`diff-syntax-${block.id}`}
             aria-label="Sintaks perbandingan"
             value={data.syntax}
             onChange={(e) => updateDiff({ syntax: e.target.value })}
@@ -704,7 +708,10 @@ export function DiffComparisonBlockView({
               <XCircle className="h-4 w-4 shrink-0 text-rose-500" strokeWidth={1.75} aria-hidden="true" />
               {isAdmin ? (
                 <input
+                  id={`diff-wrong-title-${block.id}`}
+                  name={`diff-wrong-title-${block.id}`}
                   type="text"
+                  autoComplete="off"
                   value={data.wrongTitle}
                   onChange={(e) => updateDiff({ wrongTitle: e.target.value })}
                   aria-label="Judul panel salah"
@@ -753,7 +760,10 @@ export function DiffComparisonBlockView({
             <div className="border-t border-rose-500/20 px-3 py-2">
               {isAdmin ? (
                 <input
+                  id={`diff-wrong-note-${block.id}`}
+                  name={`diff-wrong-note-${block.id}`}
                   type="text"
+                  autoComplete="off"
                   value={data.wrongNote}
                   onChange={(e) => updateDiff({ wrongNote: e.target.value })}
                   placeholder="Catatan penyebab error (opsional)..."
@@ -776,7 +786,10 @@ export function DiffComparisonBlockView({
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.75} aria-hidden="true" />
               {isAdmin ? (
                 <input
+                  id={`diff-right-title-${block.id}`}
+                  name={`diff-right-title-${block.id}`}
                   type="text"
+                  autoComplete="off"
                   value={data.rightTitle}
                   onChange={(e) => updateDiff({ rightTitle: e.target.value })}
                   aria-label="Judul panel benar"
@@ -825,7 +838,10 @@ export function DiffComparisonBlockView({
             <div className="border-t border-emerald-500/20 px-3 py-2">
               {isAdmin ? (
                 <input
+                  id={`diff-right-note-${block.id}`}
+                  name={`diff-right-note-${block.id}`}
                   type="text"
+                  autoComplete="off"
                   value={data.rightNote}
                   onChange={(e) => updateDiff({ rightNote: e.target.value })}
                   placeholder="Catatan penjelasan perbaikan (opsional)..."
@@ -947,7 +963,10 @@ export function DiagnosticChecklistBlockView({
             <ClipboardCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
             {isAdmin ? (
               <input
+                id={`diag-title-${block.id}`}
+                name={`diag-title-${block.id}`}
                 type="text"
+                autoComplete="off"
                 value={block.diagnosticTitle ?? ""}
                 onChange={(e) => onChange({ diagnosticTitle: e.target.value })}
                 placeholder="Judul panduan troubleshooting..."
@@ -992,6 +1011,8 @@ export function DiagnosticChecklistBlockView({
             <li key={step.id} className="py-3">
               <div className="flex items-start gap-3">
                 <input
+                  id={`diag-check-${step.id}`}
+                  name={`diag-check-${step.id}`}
                   type="checkbox"
                   checked={isDone}
                   onChange={() => toggleStep(step.id)}
@@ -1003,7 +1024,10 @@ export function DiagnosticChecklistBlockView({
                   <div className="flex flex-wrap items-center gap-2">
                     {isAdmin ? (
                       <input
+                        id={`diag-layer-${step.id}`}
+                        name={`diag-layer-${step.id}`}
                         type="text"
+                        autoComplete="off"
                         value={step.layer}
                         onChange={(e) => updateStep(step.id, { layer: e.target.value })}
                         placeholder="Layer / Tahap"
@@ -1020,7 +1044,10 @@ export function DiagnosticChecklistBlockView({
 
                     {isAdmin ? (
                       <input
+                        id={`diag-step-title-${step.id}`}
+                        name={`diag-step-title-${step.id}`}
                         type="text"
+                        autoComplete="off"
                         value={step.title}
                         onChange={(e) => updateStep(step.id, { title: e.target.value })}
                         placeholder="Deskripsi langkah pengecekan..."
@@ -1045,7 +1072,10 @@ export function DiagnosticChecklistBlockView({
                       <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
                       {isAdmin ? (
                         <input
+                          id={`diag-step-cmd-${step.id}`}
+                          name={`diag-step-cmd-${step.id}`}
                           type="text"
+                          autoComplete="off"
                           value={step.command}
                           onChange={(e) => updateStep(step.id, { command: e.target.value })}
                           placeholder="Perintah uji cepat (mis. ping 192.168.10.1)"

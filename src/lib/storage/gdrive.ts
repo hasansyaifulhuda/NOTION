@@ -116,7 +116,37 @@ export function isGDriveConfigured(): boolean {
   return Boolean(tokenUrl && folderId);
 }
 
-export async function requestGDriveAccessToken(): Promise<string> {
+function buildTimeoutSignal(ms: number): AbortSignal | undefined {
+  return typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+    ? AbortSignal.timeout(ms)
+    : undefined;
+}
+
+class DriveAuthError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "DriveAuthError";
+    this.status = status;
+  }
+}
+
+function throwDriveHttpError(status: number, fallbackContext: string): never {
+  if (status === 401 || status === 403) {
+    clearGDriveTokenCache();
+    throw new DriveAuthError(
+      status,
+      status === 401
+        ? "Sesi Google Drive kedaluwarsa (HTTP 401). Silakan hubungkan ulang atau coba lagi."
+        : "Akses ke folder/file Google Drive ditolak (HTTP 403). Periksa izin akun Google Drive."
+    );
+  }
+  throw new Error(`${fallbackContext} (HTTP ${status}).`);
+}
+
+export async function requestGDriveAccessToken(
+  forceRefresh = false
+): Promise<string> {
   // Verify active Admin session before requesting a Drive access token.
   if (isSupabaseConfigured()) {
     const auth = await getCurrentAuthState();
@@ -128,9 +158,13 @@ export async function requestGDriveAccessToken(): Promise<string> {
     }
   }
 
-  const stored = getValidDriveToken();
-  if (stored) {
-    return stored;
+  if (forceRefresh) {
+    clearGDriveTokenCache();
+  } else {
+    const stored = getValidDriveToken();
+    if (stored) {
+      return stored;
+    }
   }
 
   const { tokenUrl } = getGDriveConfig();
@@ -140,16 +174,23 @@ export async function requestGDriveAccessToken(): Promise<string> {
     );
   }
 
-  const response = await fetch(tokenUrl, {
-    method: "POST",
-    signal:
-      typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
-        ? AbortSignal.timeout(15_000)
-        : undefined,
-  });
+  let response: Response;
+  try {
+    response = await fetch(tokenUrl, {
+      method: "POST",
+      signal: buildTimeoutSignal(15_000),
+    });
+  } catch {
+    throw new Error(
+      "Tidak dapat menghubungi layanan token Google Drive. Periksa koneksi internet Anda."
+    );
+  }
   const data = (await response.json().catch(() => ({}))) as GoogleTokenResponse;
 
   if (!response.ok || !data.access_token) {
+    if (response.status === 401 || response.status === 403) {
+      throwDriveHttpError(response.status, "Gagal memperbarui token Google Drive");
+    }
     throw new Error(
       data.error
         ? `Gagal memperbarui token Google Drive (${data.error}).`
@@ -304,32 +345,40 @@ export async function listDriveSubfolders(
     throw new Error("ID folder Google Drive tidak valid.");
   }
 
-  const token = await requestGDriveAccessToken();
-  const q = `'${targetParent}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
-  const params = new URLSearchParams({
-    q,
-    orderBy: "name asc",
-    fields: "files(id,name)",
-    pageSize: "100",
-  });
+  const runList = async (forceRefresh: boolean): Promise<DriveFolder[]> => {
+    const token = await requestGDriveAccessToken(forceRefresh);
+    const q = `'${targetParent}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+    const params = new URLSearchParams({
+      q,
+      orderBy: "name asc",
+      fields: "files(id,name)",
+      pageSize: "100",
+    });
 
-  const response = await fetch(
-    `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
-    {
-      headers: { Authorization: `Bearer ${token}` },
-      signal:
-        typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
-          ? AbortSignal.timeout(15_000)
-          : undefined,
+    const response = await fetch(
+      `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: buildTimeoutSignal(15_000),
+      }
+    );
+
+    if (!response.ok) {
+      throwDriveHttpError(response.status, "Gagal memuat daftar folder Drive");
     }
-  );
 
-  if (!response.ok) {
-    throw new Error(`Gagal memuat daftar folder Drive (HTTP ${response.status}).`);
+    const data = (await response.json()) as { files?: DriveFolder[] };
+    return data.files ?? [];
+  };
+
+  try {
+    return await runList(false);
+  } catch (error) {
+    if (error instanceof DriveAuthError && error.status === 401) {
+      return runList(true);
+    }
+    throw error;
   }
-
-  const data = (await response.json()) as { files?: DriveFolder[] };
-  return data.files ?? [];
 }
 
 export async function createDriveSubfolder(
@@ -350,28 +399,40 @@ export async function createDriveSubfolder(
     throw new Error("ID folder Google Drive tidak valid.");
   }
 
-  const token = await requestGDriveAccessToken();
-  const response = await fetch(
-    "https://www.googleapis.com/drive/v3/files?fields=id,name",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        name: trimmed,
-        mimeType: "application/vnd.google-apps.folder",
-        parents: [targetParent],
-      }),
+  const runCreate = async (forceRefresh: boolean): Promise<DriveFolder> => {
+    const token = await requestGDriveAccessToken(forceRefresh);
+    const response = await fetch(
+      "https://www.googleapis.com/drive/v3/files?fields=id,name",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        signal: buildTimeoutSignal(15_000),
+        body: JSON.stringify({
+          name: trimmed,
+          mimeType: "application/vnd.google-apps.folder",
+          parents: [targetParent],
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      throwDriveHttpError(response.status, "Gagal membuat folder baru");
     }
-  );
 
-  if (!response.ok) {
-    throw new Error(`Gagal membuat folder baru (HTTP ${response.status}).`);
+    return (await response.json()) as DriveFolder;
+  };
+
+  try {
+    return await runCreate(false);
+  } catch (error) {
+    if (error instanceof DriveAuthError && error.status === 401) {
+      return runCreate(true);
+    }
+    throw error;
   }
-
-  return (await response.json()) as DriveFolder;
 }
 
 async function setDriveFilePublicReader(
@@ -386,6 +447,7 @@ async function setDriveFilePublicReader(
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
       },
+      signal: buildTimeoutSignal(15_000),
       body: JSON.stringify({
         role: "reader",
         type: "anyone",
@@ -394,8 +456,9 @@ async function setDriveFilePublicReader(
   );
 
   if (!response.ok) {
-    throw new Error(
-      `File terunggah, tetapi gagal mengatur izin baca publik (HTTP ${response.status}).`
+    throwDriveHttpError(
+      response.status,
+      "File terunggah, tetapi gagal mengatur izin baca publik"
     );
   }
 }
@@ -430,19 +493,27 @@ export async function uploadFileToGDrive(
     typeof content === "string" ? new Blob([content], { type: mimeType }) : content
   );
 
-  const response = await fetch(
-    "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: form,
-    }
-  );
+  let response: Response;
+  try {
+    response = await fetch(
+      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: buildTimeoutSignal(30_000),
+        body: form,
+      }
+    );
+  } catch {
+    throw new Error(
+      "Unggahan ke Google Drive terputus atau waktu habis. Silakan coba lagi."
+    );
+  }
 
   if (!response.ok) {
-    throw new Error(`Unggahan Google Drive gagal (HTTP ${response.status}).`);
+    throwDriveHttpError(response.status, "Unggahan Google Drive gagal");
   }
 
   const data = (await response.json()) as {
@@ -469,14 +540,25 @@ export async function uploadMediaViaOAuth(
   targetFolderId?: string,
   customFileName?: string
 ): Promise<GDriveUploadResult> {
-  const token = await requestGDriveAccessToken();
   const finalName = customFileName?.trim() || file.name;
-  return uploadFileToGDrive(
-    token,
-    finalName,
-    file.type || "application/octet-stream",
-    file,
-    targetFolderId,
-    true
-  );
+  const runUpload = async (forceRefresh: boolean) => {
+    const token = await requestGDriveAccessToken(forceRefresh);
+    return uploadFileToGDrive(
+      token,
+      finalName,
+      file.type || "application/octet-stream",
+      file,
+      targetFolderId,
+      true
+    );
+  };
+
+  try {
+    return await runUpload(false);
+  } catch (error) {
+    if (error instanceof DriveAuthError && error.status === 401) {
+      return runUpload(true);
+    }
+    throw error;
+  }
 }

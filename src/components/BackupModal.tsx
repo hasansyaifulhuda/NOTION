@@ -10,6 +10,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import {
   buildJsonBackup,
   buildMarkdownBackup,
@@ -25,6 +26,7 @@ interface BackupModalProps {
   open: boolean;
   pages: WorkspacePage[];
   activePage: WorkspacePage | null;
+  onEnsureFullPages?: () => Promise<WorkspacePage[]>;
   onRestorePages: (pages: WorkspacePage[]) => Promise<void>;
   onClose: () => void;
 }
@@ -33,25 +35,28 @@ export function BackupModal({
   open,
   pages,
   activePage,
+  onEnsureFullPages,
   onRestorePages,
   onClose,
 }: BackupModalProps) {
   const [busy, setBusy] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    onClose,
+    closeOnEscape: !busy,
+  });
 
   useEffect(() => {
     if (!open) return;
     setStatusText(null);
     setErrorText(null);
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -60,10 +65,11 @@ export function BackupModal({
   async function handleDriveBackup() {
     setBusy(true);
     setErrorText(null);
-    setStatusText("Meminta izin Google Drive...");
+    setStatusText("Memuat seluruh konten halaman & meminta izin Google Drive...");
     try {
+      const fullPages = onEnsureFullPages ? await onEnsureFullPages() : pages;
       const token = await requestGDriveAccessToken();
-      const json = buildJsonBackup(pages);
+      const json = buildJsonBackup(fullPages);
       const dateTag = new Date().toISOString().slice(0, 10);
       const result = await uploadFileToGDrive(
         token,
@@ -82,18 +88,29 @@ export function BackupModal({
     }
   }
 
-  function handleLocalJsonDownload() {
-    const json = buildJsonBackup(pages);
-    const dateTag = new Date().toISOString().slice(0, 10);
-    downloadTextFile(
-      `cloudnote-backup-${dateTag}.json`,
-      json,
-      "application/json"
-    );
+  async function handleLocalJsonDownload() {
+    setBusy(true);
     setErrorText(null);
-    setStatusText(
-      `File backup JSON (${pages.length} folder/halaman lengkap beserta section & blok) berhasil diunduh.`
-    );
+    try {
+      const fullPages = onEnsureFullPages ? await onEnsureFullPages() : pages;
+      const json = buildJsonBackup(fullPages);
+      const dateTag = new Date().toISOString().slice(0, 10);
+      downloadTextFile(
+        `cloudnote-backup-${dateTag}.json`,
+        json,
+        "application/json"
+      );
+      setStatusText(
+        `File backup JSON (${fullPages.length} folder/halaman lengkap beserta section & blok) berhasil diunduh.`
+      );
+    } catch (error) {
+      setStatusText(null);
+      setErrorText(
+        error instanceof Error ? error.message : "Gagal menyiapkan file backup JSON."
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   function handleExportActiveMarkdown() {
@@ -137,6 +154,8 @@ export function BackupModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="backup-modal-title"
@@ -182,7 +201,7 @@ export function BackupModal({
           <button
             type="button"
             disabled={busy}
-            onClick={handleLocalJsonDownload}
+            onClick={() => void handleLocalJsonDownload()}
             className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[6px] border border-[var(--border-control)] px-4 text-sm font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
@@ -206,8 +225,11 @@ export function BackupModal({
           <div className="border-t border-[var(--border-subtle)] pt-2.5">
             <input
               ref={fileInputRef}
+              id="backup-restore-file-input"
+              name="backup-restore-file"
               type="file"
               accept="application/json,.json"
+              aria-label="Pilih file backup JSON untuk dipulihkan"
               onChange={(e) => void handleFileRestore(e)}
               className="hidden"
             />

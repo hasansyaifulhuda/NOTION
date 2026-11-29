@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { signInAdmin, type AuthState } from "@/lib/auth";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 
 interface AdminLoginModalProps {
   open: boolean;
@@ -30,23 +31,22 @@ export function AdminLoginModal({
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: emailInputRef,
+    onClose,
+    closeOnEscape: !submitting,
+  });
 
   useEffect(() => {
     if (!open) return;
     setErrorMessage(null);
     setShowPassword(false);
-    emailInputRef.current?.focus();
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -78,6 +78,8 @@ export function AdminLoginModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="admin-login-title"

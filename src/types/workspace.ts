@@ -201,6 +201,8 @@ export interface WorkspacePage {
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Local-only hydration flag (false when fetched as lightweight metadata summary). Never sent to Supabase. */
+  content_loaded?: boolean;
 }
 
 export interface DevicePreference {

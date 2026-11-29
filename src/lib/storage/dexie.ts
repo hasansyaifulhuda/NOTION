@@ -21,6 +21,12 @@ class ShanzLocalDB extends Dexie {
       device_preferences: "key, updated_at",
       page_marks: "page_id, is_pinned, read_status, updated_at",
     });
+    this.version(3).stores({
+      pages:
+        "id, parent_id, slug, position, is_published, deleted_at, updated_at, [parent_id+position], [is_published+deleted_at]",
+      device_preferences: "key, updated_at",
+      page_marks: "page_id, is_pinned, read_status, updated_at",
+    });
   }
 }
 
@@ -67,6 +73,43 @@ export async function getCachedPages(
   }
 }
 
+export async function getCachedPageById(
+  id: string
+): Promise<WorkspacePage | null> {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    return (await db.pages.get(id)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getCachedPagesByParent(
+  parentId: string | null,
+  includeDrafts: boolean
+): Promise<WorkspacePage[]> {
+  const db = getDb();
+  if (!db) return [];
+
+  try {
+    const rows =
+      parentId === null
+        ? (await db.pages.orderBy("position").toArray()).filter(
+            (page) => page.parent_id === null
+          )
+        : await db.pages
+            .where("[parent_id+position]")
+            .between([parentId, Dexie.minKey], [parentId, Dexie.maxKey])
+            .toArray();
+    return includeDrafts
+      ? rows
+      : rows.filter((page) => page.is_published && !page.deleted_at);
+  } catch {
+    return [];
+  }
+}
+
 export async function replaceCachedPages(pages: WorkspacePage[]): Promise<void> {
   const db = getDb();
   if (!db) return;
@@ -80,6 +123,57 @@ export async function replaceCachedPages(pages: WorkspacePage[]): Promise<void> 
     });
   } catch {
     // Ignore IndexedDB quota or private-browsing failures.
+  }
+}
+
+/**
+ * Merges lightweight remote metadata summaries into IndexedDB while preserving
+ * already-hydrated blocks/content_md whenever a page's updated_at is unchanged.
+ */
+export async function mergeRemotePageSummaries(
+  summaries: WorkspacePage[]
+): Promise<WorkspacePage[]> {
+  const db = getDb();
+  if (!db) return summaries;
+
+  try {
+    let merged: WorkspacePage[] = summaries;
+    await db.transaction("rw", db.pages, async () => {
+      const existingRows = await db.pages.toArray();
+      const existingById = new Map(existingRows.map((row) => [row.id, row]));
+
+      merged = summaries.map((summary) => {
+        const cached = existingById.get(summary.id);
+        if (
+          cached &&
+          cached.content_loaded !== false &&
+          cached.updated_at === summary.updated_at
+        ) {
+          return {
+            ...summary,
+            content_md: cached.content_md,
+            blocks: cached.blocks,
+            content_loaded: true,
+          };
+        }
+        return summary;
+      });
+
+      const validIds = new Set(merged.map((item) => item.id));
+      const staleIds = existingRows
+        .filter((row) => !validIds.has(row.id))
+        .map((row) => row.id);
+
+      if (staleIds.length > 0) {
+        await db.pages.bulkDelete(staleIds);
+      }
+      if (merged.length > 0) {
+        await db.pages.bulkPut(merged);
+      }
+    });
+    return merged;
+  } catch {
+    return summaries;
   }
 }
 
@@ -181,8 +275,12 @@ export async function resetAllDeviceMarks(): Promise<void> {
   const db = getDb();
   if (!db) return;
 
-  await db.transaction("rw", db.page_marks, db.device_preferences, async () => {
-    await db.page_marks.clear();
-    await db.device_preferences.delete("recent_page_ids");
-  });
+  try {
+    await db.transaction("rw", db.page_marks, db.device_preferences, async () => {
+      await db.page_marks.clear();
+      await db.device_preferences.delete("recent_page_ids");
+    });
+  } catch {
+    // Ignore IndexedDB errors.
+  }
 }

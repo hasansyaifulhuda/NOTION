@@ -1,13 +1,32 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { sanitizeTiptapDocument } from "@/lib/sanitize";
-import type { WorkspacePage } from "@/types/workspace";
+import type { PageMeta, WorkspacePage } from "@/types/workspace";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
 const PAGE_COLUMNS =
   "id, parent_id, slug, title, icon, cover_url, content_md, blocks, position, is_published, deleted_at, created_at, updated_at";
+const PAGE_SUMMARY_COLUMNS =
+  "id, parent_id, slug, title, icon, cover_url, position, is_published, deleted_at, created_at, updated_at, meta:blocks->meta";
+const PAGE_CONTENT_COLUMNS = "id, content_md, blocks, updated_at";
 const REQUEST_TIMEOUT_MS = 15_000;
+const RETRY_DELAYS_MS = [400, 900];
+
+interface PageSummaryRow {
+  id: string;
+  parent_id: string | null;
+  slug: string;
+  title: string;
+  icon: string | null;
+  cover_url: string | null;
+  position: number;
+  is_published: boolean;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+  meta?: PageMeta | null;
+}
 
 function createTimeoutController(externalSignal?: AbortSignal): {
   signal: AbortSignal;
@@ -40,6 +59,96 @@ function createTimeoutController(externalSignal?: AbortSignal): {
         externalSignal.removeEventListener("abort", onExternalAbort);
       }
     },
+  };
+}
+
+function isTransientNetworkError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "AbortError") return false;
+  const msg = error.message.toLowerCase();
+  return (
+    msg.includes("timeout") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("fetch failed") ||
+    msg.includes("network") ||
+    msg.includes("load failed") ||
+    msg.includes("502") ||
+    msg.includes("503") ||
+    msg.includes("504") ||
+    msg.includes("bad gateway") ||
+    msg.includes("service unavailable")
+  );
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const err = new Error("Request dibatalkan.");
+      err.name = "AbortError";
+      reject(err);
+      return;
+    }
+    const timer = globalThis.setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      const err = new Error("Request dibatalkan.");
+      err.name = "AbortError";
+      reject(err);
+    };
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
+async function withNetworkRetry<T>(
+  operation: () => Promise<T>,
+  externalSignal?: AbortSignal
+): Promise<T> {
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await operation();
+    } catch (error) {
+      const delay = RETRY_DELAYS_MS[attempt];
+      if (
+        delay === undefined ||
+        externalSignal?.aborted ||
+        !isTransientNetworkError(error)
+      ) {
+        throw error;
+      }
+      attempt += 1;
+      await sleepWithAbort(delay, externalSignal);
+    }
+  }
+}
+
+function summaryRowToWorkspacePage(row: PageSummaryRow): WorkspacePage {
+  const safeMeta =
+    row.meta && typeof row.meta === "object" && !Array.isArray(row.meta)
+      ? row.meta
+      : undefined;
+  return {
+    id: row.id,
+    parent_id: row.parent_id,
+    slug: row.slug,
+    title: row.title,
+    icon: row.icon,
+    cover_url: row.cover_url,
+    content_md: "",
+    blocks: safeMeta
+      ? { type: "doc", content: [], blocks: [], meta: safeMeta }
+      : { type: "doc", content: [], blocks: [] },
+    position: row.position,
+    is_published: row.is_published,
+    deleted_at: row.deleted_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    content_loaded: false,
   };
 }
 
@@ -93,38 +202,134 @@ export async function fetchRemotePages(
     throw new Error("Koneksi Supabase belum dikonfigurasi pada environment.");
   }
 
-  let query = client
-    .from("pages")
-    .select(PAGE_COLUMNS)
-    .order("position", { ascending: true })
-    .order("created_at", { ascending: true });
+  return withNetworkRetry(async () => {
+    let query = client
+      .from("pages")
+      .select(PAGE_COLUMNS)
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true });
 
-  // Strict public-only query filter for non-admin visitors (enforced alongside PostgreSQL RLS).
-  if (!includeDrafts) {
-    query = query.eq("is_published", true).is("deleted_at", null);
-  }
-
-  const req = createTimeoutController();
-  try {
-    const { data, error } = await query.abortSignal(req.signal);
-    if (error) {
-      if (req.timedOut()) {
-        throw new Error("Koneksi ke database terlalu lambat (timeout).");
-      }
-      throw new Error(`Gagal memuat halaman dari Database: ${error.message}`);
+    // Strict public-only query filter for non-admin visitors (enforced alongside PostgreSQL RLS).
+    if (!includeDrafts) {
+      query = query.eq("is_published", true).is("deleted_at", null);
     }
-    return (data ?? []) as WorkspacePage[];
-  } finally {
-    req.cleanup();
+
+    const req = createTimeoutController();
+    try {
+      const { data, error } = await query.abortSignal(req.signal);
+      if (error) {
+        if (req.timedOut()) {
+          throw new Error("Koneksi ke database terlalu lambat (timeout).");
+        }
+        throw new Error(`Gagal memuat halaman dari Database: ${error.message}`);
+      }
+      return ((data ?? []) as WorkspacePage[]).map((page) => ({
+        ...page,
+        content_loaded: true,
+      }));
+    } finally {
+      req.cleanup();
+    }
+  });
+}
+
+/**
+ * Fetches lightweight page/folder metadata without heavy blocks/content payloads
+ * so Home and Folder directory views render immediately.
+ */
+export async function fetchRemotePageSummaries(
+  includeDrafts: boolean
+): Promise<WorkspacePage[]> {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error("Koneksi Supabase belum dikonfigurasi pada environment.");
   }
+
+  try {
+    return await withNetworkRetry(async () => {
+      let query = client
+        .from("pages")
+        .select(PAGE_SUMMARY_COLUMNS)
+        .order("position", { ascending: true })
+        .order("created_at", { ascending: true });
+
+      if (!includeDrafts) {
+        query = query.eq("is_published", true).is("deleted_at", null);
+      }
+
+      const req = createTimeoutController();
+      try {
+        const { data, error } = await query.abortSignal(req.signal);
+        if (error) {
+          if (req.timedOut()) {
+            throw new Error("Koneksi ke database terlalu lambat (timeout).");
+          }
+          throw new Error(`SUMMARY_QUERY_ERROR:${error.message}`);
+        }
+        return ((data ?? []) as unknown as PageSummaryRow[]).map(
+          summaryRowToWorkspacePage
+        );
+      } finally {
+        req.cleanup();
+      }
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.startsWith("SUMMARY_QUERY_ERROR:")
+    ) {
+      // Defensive fallback if PostgREST JSON path alias is unsupported on an older instance.
+      return fetchRemotePages(includeDrafts);
+    }
+    throw error;
+  }
+}
+
+export async function fetchRemotePageContent(
+  id: string,
+  signal?: AbortSignal
+): Promise<Pick<WorkspacePage, "id" | "content_md" | "blocks" | "updated_at"> | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  return withNetworkRetry(async () => {
+    const req = createTimeoutController(signal);
+    try {
+      const { data, error } = await client
+        .from("pages")
+        .select(PAGE_CONTENT_COLUMNS)
+        .eq("id", id)
+        .abortSignal(req.signal)
+        .maybeSingle();
+
+      if (error) {
+        if (req.timedOut()) {
+          throw new Error("Waktu memuat isi halaman habis (timeout).");
+        }
+        if (signal?.aborted || error.message.toLowerCase().includes("abort")) {
+          const abortErr = new Error("Request dibatalkan.");
+          abortErr.name = "AbortError";
+          throw abortErr;
+        }
+        throw new Error(`Gagal memuat isi halaman: ${error.message}`);
+      }
+
+      if (!data) return null;
+      return data as Pick<WorkspacePage, "id" | "content_md" | "blocks" | "updated_at">;
+    } finally {
+      req.cleanup();
+    }
+  }, signal);
 }
 
 export async function createRemotePage(
   page: Omit<WorkspacePage, "created_at" | "updated_at">
 ): Promise<WorkspacePage> {
   const client = await requireAuthenticatedClient();
+  const { content_loaded: _ignored, ...dbFields } = page;
+  void _ignored;
   const safePage = {
-    ...page,
+    ...dbFields,
     blocks: Array.isArray(page.blocks)
       ? page.blocks
       : sanitizeTiptapDocument(page.blocks),
@@ -140,7 +345,7 @@ export async function createRemotePage(
     throw new Error(`Gagal membuat halaman: ${error?.message ?? "Unknown"}`);
   }
 
-  return data as WorkspacePage;
+  return { ...(data as WorkspacePage), content_loaded: true };
 }
 
 export async function updateRemotePage(
@@ -167,38 +372,54 @@ export async function updateRemotePage(
       ? { ...patch, blocks: sanitizeTiptapDocument(patch.blocks) }
       : patch;
 
-  const req = createTimeoutController(signal);
-  try {
-    const { data, error } = await client
-      .from("pages")
-      .update(safePatch)
-      .eq("id", id)
-      .select(PAGE_COLUMNS)
-      .abortSignal(req.signal)
-      .single();
+  return withNetworkRetry(async () => {
+    const req = createTimeoutController(signal);
+    try {
+      const { data, error } = await client
+        .from("pages")
+        .update(safePatch)
+        .eq("id", id)
+        .select(PAGE_COLUMNS)
+        .abortSignal(req.signal)
+        .single();
 
-    if (error || !data) {
-      if (req.timedOut()) {
-        throw new Error("Waktu penyimpanan ke database habis (timeout).");
+      if (error || !data) {
+        if (req.timedOut()) {
+          throw new Error("Waktu penyimpanan ke database habis (timeout).");
+        }
+        if (signal?.aborted || error?.message?.toLowerCase().includes("abort")) {
+          const abortErr = new Error("Request dibatalkan.");
+          abortErr.name = "AbortError";
+          throw abortErr;
+        }
+        throw new Error(`Gagal memperbarui halaman: ${error?.message ?? "Unknown"}`);
       }
-      if (signal?.aborted || error?.message?.toLowerCase().includes("abort")) {
-        const abortErr = new Error("Request dibatalkan.");
-        abortErr.name = "AbortError";
-        throw abortErr;
-      }
-      throw new Error(`Gagal memperbarui halaman: ${error?.message ?? "Unknown"}`);
+
+      return { ...(data as WorkspacePage), content_loaded: true };
+    } finally {
+      req.cleanup();
     }
-
-    return data as WorkspacePage;
-  } finally {
-    req.cleanup();
-  }
+  }, signal);
 }
 
 export async function deleteRemotePagePermanently(id: string): Promise<void> {
   const client = await requireAuthenticatedClient();
-  const { error } = await client.from("pages").delete().eq("id", id);
-  if (error) {
-    throw new Error(`Gagal menghapus halaman permanen: ${error.message}`);
-  }
+  await withNetworkRetry(async () => {
+    const req = createTimeoutController();
+    try {
+      const { error } = await client
+        .from("pages")
+        .delete()
+        .eq("id", id)
+        .abortSignal(req.signal);
+      if (error) {
+        if (req.timedOut()) {
+          throw new Error("Waktu penghapusan halaman habis (timeout).");
+        }
+        throw new Error(`Gagal menghapus halaman permanen: ${error.message}`);
+      }
+    } finally {
+      req.cleanup();
+    }
+  });
 }

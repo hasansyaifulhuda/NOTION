@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 
 interface FolderSectionModalProps {
   open: boolean;
@@ -19,22 +20,25 @@ export function FolderSectionModal({
   onClose,
 }: FolderSectionModalProps) {
   const [title, setTitle] = useState(initialTitle);
+  const dialogRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: inputRef,
+    onClose,
+  });
 
   useEffect(() => {
     if (!open) return;
     setTitle(initialTitle);
-    window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      if (mode === "edit") inputRef.current?.select();
-    });
-
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+    if (mode === "edit") {
+      window.requestAnimationFrame(() => {
+        inputRef.current?.select();
+      });
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, mode, initialTitle, onClose]);
+  }, [open, mode, initialTitle]);
 
   if (!open) return null;
 
@@ -55,6 +59,8 @@ export function FolderSectionModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
     >
       <form
+        ref={dialogRef}
+        tabIndex={-1}
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-sm overflow-hidden rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] shadow-xl"
@@ -86,8 +92,9 @@ export function FolderSectionModal({
           <input
             ref={inputRef}
             id="folder-section-title-input"
+            name="folder-section-title"
             type="text"
-            autoFocus
+            autoComplete="off"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Contoh: Basic Cisco, Tugas 1, 29 Nov 2026..."

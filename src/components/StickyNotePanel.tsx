@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FilePlus2, StickyNote, Trash2, X } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 
 interface StickyNotePanelProps {
   open: boolean;
@@ -27,20 +28,21 @@ export function StickyNotePanel({
   const [note, setNote] = useState(initialNote);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [converting, setConverting] = useState(false);
+  const dialogRef = useRef<HTMLElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: textareaRef,
+    onClose,
+    closeOnEscape: !converting,
+  });
 
   useEffect(() => {
     setNote(initialNote);
     setSaveState("idle");
   }, [storageKey, initialNote]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
 
   useEffect(() => {
     if (note === initialNote) return;
@@ -79,6 +81,8 @@ export function StickyNotePanel({
       }}
     >
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="sticky-note-heading"
@@ -119,8 +123,10 @@ export function StickyNotePanel({
           Catatan tempel cepat
         </label>
         <textarea
+          ref={textareaRef}
           id={`sticky-note-${storageKey}`}
-          autoFocus
+          name="sticky-note-content"
+          autoComplete="off"
           rows={7}
           value={note}
           onChange={(event) => setNote(event.target.value)}

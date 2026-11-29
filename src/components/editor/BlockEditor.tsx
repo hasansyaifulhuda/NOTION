@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -219,6 +219,7 @@ function AutoGrowTextarea({
   onBlur: (event: React.FocusEvent<HTMLTextAreaElement>) => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const fieldId = useId();
 
   useEffect(() => {
     const el = ref.current;
@@ -238,6 +239,9 @@ function AutoGrowTextarea({
   return (
     <textarea
       ref={ref}
+      id={fieldId}
+      name={fieldId}
+      autoComplete="off"
       rows={1}
       value={value}
       placeholder={placeholder}
@@ -1106,8 +1110,11 @@ export function BlockEditor({
     >
       <input
         ref={fileInputRef}
+        id={`editor-file-upload-${page.id}`}
+        name="editor-file-upload"
         type="file"
         multiple
+        aria-label="Unggah gambar atau lampiran ke Google Drive"
         accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.zip,.rar,.7z,.tar.gz"
         onChange={(e) => {
           const fileList = e.target.files ? Array.from(e.target.files) : [];
@@ -1732,7 +1739,10 @@ export function BlockEditor({
 
                       {isAdmin ? (
                         <input
+                          id={`toggle-summary-${block.id}`}
+                          name={`toggle-summary-${block.id}`}
                           type="text"
+                          autoComplete="off"
                           value={block.summary ?? ""}
                           onChange={(e) => updateBlock(block.id, { summary: e.target.value })}
                           placeholder="Judul toggle / soal..."
@@ -1784,9 +1794,12 @@ export function BlockEditor({
                     {(block.items ?? []).map((item, itemIdx) => (
                       <div key={item.id} className="flex items-start gap-2.5">
                         <input
+                          id={`todo-check-${item.id}`}
+                          name={`todo-check-${item.id}`}
                           type="checkbox"
                           checked={item.checked}
                           disabled={!isAdmin}
+                          aria-label={item.text ? `Tandai selesai: ${item.text}` : `Tandai tugas ${itemIdx + 1}`}
                           onChange={(e) => {
                             const nextItems = (block.items ?? []).map((it) =>
                               it.id === item.id ? { ...it, checked: e.target.checked } : it
@@ -1797,7 +1810,11 @@ export function BlockEditor({
                         />
                         {isAdmin ? (
                           <input
+                            id={`todo-text-${item.id}`}
+                            name={`todo-text-${item.id}`}
                             type="text"
+                            autoComplete="off"
+                            aria-label={`Teks tugas ${itemIdx + 1}`}
                             value={item.text}
                             placeholder="Tulis tugas..."
                             onChange={(e) => {
@@ -2209,7 +2226,10 @@ export function BlockEditor({
           {selectionToolbar.linkInputOpen && (
             <div className="flex items-center gap-1 border-l border-[var(--border-subtle)] pl-1.5">
               <input
+                id="selection-toolbar-link-url"
+                name="selection-toolbar-link-url"
                 type="url"
+                autoComplete="off"
                 autoFocus
                 value={selectionToolbar.linkUrl}
                 onChange={(e) =>

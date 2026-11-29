@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useRef } from "react";
 import { RotateCcw, Trash2, X } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { collectSubtreeIds, isFolderPage } from "@/lib/blocks";
 import type { WorkspacePage } from "@/types/workspace";
 import { PageIcon } from "@/components/PageIcon";
@@ -32,14 +33,13 @@ export function TrashModal({
   onDeletePermanent,
   onClose,
 }: TrashModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    onClose,
+  });
 
   if (!open) return null;
 
@@ -51,6 +51,8 @@ export function TrashModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="trash-modal-title"

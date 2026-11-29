@@ -223,7 +223,10 @@ export const LabStepBlockView = memo(function LabStepBlockView({
 
         {isAdmin ? (
           <input
+            id={`lab-step-title-${block.id}`}
+            name={`lab-step-title-${block.id}`}
             type="text"
+            autoComplete="off"
             value={block.title ?? ""}
             onChange={(e) => onChange({ title: e.target.value })}
             placeholder="Judul langkah praktikum (mis. Konfigurasi IP Interface)..."
@@ -241,6 +244,9 @@ export const LabStepBlockView = memo(function LabStepBlockView({
         {isAdmin ? (
           <textarea
             ref={textareaRef}
+            id={`lab-step-body-${block.id}`}
+            name={`lab-step-body-${block.id}`}
+            autoComplete="off"
             rows={2}
             value={textValue}
             onChange={(e) => onChange({ text: e.target.value })}

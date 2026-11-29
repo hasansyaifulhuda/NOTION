@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, X } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { parseBlocksFromPage } from "@/lib/blocks";
 import type { WorkspacePage } from "@/types/workspace";
 import { InlineText } from "@/components/editor/InlineText";
@@ -26,6 +27,13 @@ export function SidePeekDrawer({
   onClose,
 }: SidePeekDrawerProps) {
   const [entered, setEntered] = useState(false);
+  const drawerRef = useRef<HTMLElement>(null);
+
+  useDialogFocus({
+    open: Boolean(page),
+    containerRef: drawerRef,
+    onClose,
+  });
 
   useEffect(() => {
     if (!page) {
@@ -33,15 +41,10 @@ export function SidePeekDrawer({
       return;
     }
     const frame = window.requestAnimationFrame(() => setEntered(true));
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.cancelAnimationFrame(frame);
-      window.removeEventListener("keydown", onKeyDown);
     };
-  }, [page, onClose]);
+  }, [page]);
 
   const previewBlocks = useMemo(
     () => (page ? parseBlocksFromPage(page) : []),
@@ -70,6 +73,8 @@ export function SidePeekDrawer({
       }}
     >
       <aside
+        ref={drawerRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={`Pratinjau ${page.title}`}

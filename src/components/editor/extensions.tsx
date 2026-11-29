@@ -207,7 +207,9 @@ function ToggleNodeView({ node, updateAttributes, editor, deleteNode, getPos }: 
 
         {isEditable ? (
           <input
+            name="toggle-block-summary"
             type="text"
+            autoComplete="off"
             value={summary}
             onChange={(event) => updateAttributes({ summary: event.target.value })}
             placeholder="Judul daftar lipat..."
@@ -395,6 +397,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor, deleteNode, getPos 
         <div className="flex items-center gap-2">
           {isEditable ? (
             <select
+              name="code-block-language"
               aria-label="Bahasa kode"
               value={currentLang}
               onChange={(e) => updateAttributes({ language: e.target.value })}

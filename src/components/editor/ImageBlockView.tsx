@@ -122,6 +122,8 @@ function PhotoCard({
   const [imgSrc, setImgSrc] = useState(primary);
   const [usedFallback, setUsedFallback] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [aspectRatio, setAspectRatio] = useState(DEFAULT_ASPECT_RATIO);
   const [livePct, setLivePct] = useState<number | null>(null);
 
@@ -133,8 +135,9 @@ function PhotoCard({
     setImgSrc(primary);
     setUsedFallback(false);
     setLoaded(false);
+    setLoadError(false);
     setAspectRatio(DEFAULT_ASPECT_RATIO);
-  }, [primary]);
+  }, [primary, retryCount]);
 
   useEffect(() => {
     const img = imgRef.current;
@@ -252,31 +255,74 @@ function PhotoCard({
             !loaded && !isJustified ? "min-h-[160px]" : ""
           }`}
         >
-          {!loaded && (
+          {!loaded && !loadError && (
             <div aria-hidden="true" className="shanz-skeleton absolute inset-0" />
           )}
 
-          {/* Zero-crop, zero-zoom image rendering */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            ref={imgRef}
-            src={imgSrc}
-            alt={item.alt || `Gambar ${index + 1}`}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onLoad={handleImageLoad}
-            onClick={onOpenLightbox}
-            onError={() => {
-              if (!usedFallback && fallback && imgSrc !== fallback) {
-                setUsedFallback(true);
-                setImgSrc(fallback);
-              } else {
-                setLoaded(true);
-              }
-            }}
-            className={imgClassName}
-          />
+          {loadError ? (
+            <div
+              role="status"
+              className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-6 text-center"
+            >
+              <p className="text-xs font-medium text-[var(--text-primary)]">
+                Gambar tidak dapat dimuat
+              </p>
+              <p className="max-w-xs text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                Izin Google Drive mungkin terbatas/kedaluwarsa atau tautan gambar tidak lagi tersedia.
+              </p>
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRetryCount((c) => c + 1);
+                  }}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <RefreshCw className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Muat Ulang</span>
+                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onReplaceItem();
+                    }}
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-[6px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+                  >
+                    <span>Ganti Foto</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              key={`${imgSrc}-${retryCount}`}
+              ref={imgRef}
+              src={imgSrc}
+              alt={item.alt || `Gambar ${index + 1}`}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              onLoad={(e) => {
+                setLoadError(false);
+                handleImageLoad(e);
+              }}
+              onClick={onOpenLightbox}
+              onError={() => {
+                if (!usedFallback && fallback && imgSrc !== fallback) {
+                  setUsedFallback(true);
+                  setImgSrc(fallback);
+                } else {
+                  setLoadError(true);
+                  setLoaded(true);
+                }
+              }}
+              className={imgClassName}
+            />
+          )}
 
           {/* Compact overlay controls on hover */}
           <div className="pointer-events-none absolute right-1.5 top-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/photo:opacity-100 focus-within:opacity-100">
@@ -374,7 +420,10 @@ function PhotoCard({
         {/* Per-photo caption */}
         {isAdmin ? (
           <input
+            id={`photo-caption-${item.id}`}
+            name={`photo-caption-${item.id}`}
             type="text"
+            autoComplete="off"
             value={item.caption ?? ""}
             onChange={(e) => onUpdateItem({ caption: e.target.value })}
             placeholder={isMulti ? `Caption foto ${index + 1}...` : "Tambah caption foto..."}
@@ -609,6 +658,8 @@ export function ImageBlockView({
                     Tinggi Baris:
                   </span>
                   <input
+                    id={`img-row-height-${block.id}`}
+                    name={`img-row-height-${block.id}`}
                     type="range"
                     min={MIN_ROW_HEIGHT}
                     max={MAX_ROW_HEIGHT}
@@ -645,6 +696,8 @@ export function ImageBlockView({
               </button>
             ))}
             <input
+              id={`img-width-${block.id}`}
+              name={`img-width-${block.id}`}
               type="range"
               min={25}
               max={100}
@@ -767,7 +820,10 @@ export function ImageBlockView({
           className="mb-2 flex w-full items-center gap-1.5 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2"
         >
           <input
+            id={`img-url-add-${block.id}`}
+            name={`img-url-add-${block.id}`}
             type="url"
+            autoComplete="off"
             autoFocus
             value={draftUrl}
             onChange={(e) => setDraftUrl(e.target.value)}
@@ -830,7 +886,10 @@ export function ImageBlockView({
         {isMulti &&
           (isAdmin ? (
             <input
+              id={`img-gallery-caption-${block.id}`}
+              name={`img-gallery-caption-${block.id}`}
               type="text"
+              autoComplete="off"
               value={block.caption ?? ""}
               onChange={(e) => onChange({ caption: e.target.value })}
               placeholder="Tambah caption utama galeri (opsional)..."

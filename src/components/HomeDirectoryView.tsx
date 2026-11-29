@@ -406,7 +406,10 @@ export const HomeDirectoryView = memo(function HomeDirectoryView({
           <Folder className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
           <input
             ref={folderInputRef}
+            id="home-new-folder-name"
+            name="home-new-folder-name"
             type="text"
+            autoComplete="off"
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
             onKeyDown={(e) => {

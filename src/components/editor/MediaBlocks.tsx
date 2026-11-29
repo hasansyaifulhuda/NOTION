@@ -189,7 +189,10 @@ export function VideoBlockView({
           <div className="flex flex-wrap items-center gap-2">
             <Video className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
             <input
+              id={`video-url-${block.id}`}
+              name={`video-url-${block.id}`}
               type="url"
+              autoComplete="off"
               autoFocus
               value={draftUrl}
               onChange={(e) => setDraftUrl(e.target.value)}
@@ -239,7 +242,10 @@ export function VideoBlockView({
           <div className="mt-1.5 flex items-center justify-between gap-2">
             {isAdmin ? (
               <input
+                id={`video-caption-${block.id}`}
+                name={`video-caption-${block.id}`}
                 type="text"
+                autoComplete="off"
                 value={block.caption ?? ""}
                 onChange={(e) => onChange({ caption: e.target.value })}
                 placeholder="Tambah caption video (opsional)..."
@@ -395,7 +401,10 @@ export function AsciiSymbolBlockView({
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
           {isAdmin ? (
             <input
+              id={`ascii-title-${block.id}`}
+              name={`ascii-title-${block.id}`}
               type="text"
+              autoComplete="off"
               value={data.title}
               onChange={(e) => updateAscii({ title: e.target.value })}
               placeholder="Judul blok ASCII / Simbol..."
@@ -526,6 +535,9 @@ export function AsciiSymbolBlockView({
 
           <textarea
             ref={textareaRef}
+            id={`ascii-content-${block.id}`}
+            name={`ascii-content-${block.id}`}
+            autoComplete="off"
             rows={4}
             value={data.content}
             spellCheck={false}
@@ -714,7 +726,10 @@ export function MermaidBlockView({
             <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
             {isAdmin ? (
               <input
+                id={`mermaid-title-${block.id}`}
+                name={`mermaid-title-${block.id}`}
                 type="text"
+                autoComplete="off"
                 value={block.title ?? ""}
                 onChange={(e) => onChange({ title: e.target.value })}
                 placeholder="Diagram Mermaid"
@@ -828,6 +843,9 @@ export function MermaidBlockView({
         {isAdmin && (viewMode === "code" || viewMode === "split") && (
           <div className="bg-[#191816] p-3">
             <textarea
+              id={`mermaid-code-${block.id}`}
+              name={`mermaid-code-${block.id}`}
+              autoComplete="off"
               rows={7}
               value={codeText}
               spellCheck={false}

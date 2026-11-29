@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useRef } from "react";
 import {
   BookOpen,
   Calendar,
@@ -9,6 +9,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import type { TiptapDocument } from "@/types/workspace";
 
 export interface PageTemplate {
@@ -167,14 +168,13 @@ export function TemplatePickerModal({
   onSelect,
   onClose,
 }: TemplatePickerModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    onClose,
+  });
 
   if (!open) return null;
 
@@ -186,6 +186,8 @@ export function TemplatePickerModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="template-picker-title"
