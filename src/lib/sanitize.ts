@@ -211,13 +211,19 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       .filter((item): item is NonNullable<typeof item> => item !== null);
 
     const safeSrc = typeof block.src === "string" ? sanitizeImageUrl(block.src) : null;
-    if (sanitizedItems.length === 0 && !safeSrc && !block.fileId) return null;
+    const hasPlaceholderLabel =
+      (typeof block.caption === "string" && block.caption.trim().length > 0) ||
+      (typeof block.alt === "string" && block.alt.trim().length > 0);
+    if (sanitizedItems.length === 0 && !safeSrc && !block.fileId && !hasPlaceholderLabel) {
+      return null;
+    }
 
     if (sanitizedItems.length > 0) {
       block.images = sanitizedItems;
       block.src = sanitizedItems[0]!.src;
       block.fileId = sanitizedItems[0]!.fileId;
     } else {
+      block.images = undefined;
       block.src =
         safeSrc ??
         (block.fileId ? `https://lh3.googleusercontent.com/d/${block.fileId}=w1600` : "");

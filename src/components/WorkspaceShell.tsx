@@ -23,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   StickyNote,
   Sun,
   Trash2,
@@ -73,7 +74,6 @@ import type {
 } from "@/types/workspace";
 import {
   blocksToMarkdown,
-  blocksToPlainText,
   collectSubtreeIds,
   getAncestorChain,
   getFolderContentSections,
@@ -123,6 +123,10 @@ const BlockEditor = dynamic(
 );
 const AdminLoginModal = dynamic(
   () => import("@/components/AdminLoginModal").then((m) => m.AdminLoginModal),
+  { ssr: false }
+);
+const AiNotesModal = dynamic(
+  () => import("@/components/editor/AiNotesModal").then((m) => m.AiNotesModal),
   { ssr: false }
 );
 const BackupModal = dynamic(
@@ -218,6 +222,10 @@ export function WorkspaceShell() {
   const [stickyOpen, setStickyOpen] = useState(false);
   const [globalStickyNote, setGlobalStickyNote] = useState("");
   const [sidePeekPage, setSidePeekPage] = useState<WorkspacePage | null>(null);
+  const [aiNotesModal, setAiNotesModal] = useState<{
+    open: boolean;
+    afterBlockId: string | null;
+  }>({ open: false, afterBlockId: null });
   const [addBlockMenuOpen, setAddBlockMenuOpen] = useState(false);
   const addBlockMenuRef = useRef<HTMLDivElement>(null);
 
@@ -1717,21 +1725,6 @@ export function WorkspaceShell() {
       );
   }, [activePage, activePageIsFolder, contentPages]);
 
-  const activeReadingMeta = useMemo(() => {
-    if (!activePage || activePageIsFolder) return null;
-    const parsedBlocks = parseBlocksFromPage(activePage);
-    const plain = (
-      blocksToPlainText(parsedBlocks).trim() || activePage.content_md.trim()
-    ).trim();
-    const wordCount = plain ? plain.split(/\s+/).filter(Boolean).length : 0;
-    const readingMinutes = wordCount === 0 ? 1 : Math.max(1, Math.ceil(wordCount / 200));
-    return {
-      readingMinutes,
-      wordCount,
-      blockCount: parsedBlocks.length,
-    };
-  }, [activePage, activePageIsFolder]);
-
   const siblingNav = useMemo(() => {
     if (!activePage || activePageIsFolder) {
       return { prev: null, next: null };
@@ -2409,7 +2402,6 @@ export function WorkspaceShell() {
 
             <PageProperties
               updatedAt={activePage.updated_at}
-              readingMeta={activeReadingMeta}
               extra={
                 activePageHeadings.length > 0 ? (
                   <MobileTocButton
@@ -2487,95 +2479,135 @@ export function WorkspaceShell() {
                       </button>
                     </div>
                   ) : (
-                    <div ref={addBlockMenuRef} className="relative">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setAddBlockMenuOpen((prev) => !prev)}
-                        aria-haspopup="menu"
-                        aria-expanded={addBlockMenuOpen}
-                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                        onClick={() =>
+                          setAiNotesModal({ open: true, afterBlockId: null })
+                        }
+                        className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-2.5 text-xs font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/15"
                       >
-                        <Plus
-                          className="h-3.5 w-3.5 text-[var(--accent)]"
+                        <Sparkles
+                          className="h-3.5 w-3.5 shrink-0"
                           strokeWidth={1.75}
                           aria-hidden="true"
                         />
-                        <span>Tambah Blok</span>
+                        <span>Tempel Catatan AI</span>
                       </button>
 
-                      {addBlockMenuOpen && (
-                        <>
-                          <div
+                      <div ref={addBlockMenuRef} className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setAddBlockMenuOpen((prev) => !prev)}
+                          aria-haspopup="menu"
+                          aria-expanded={addBlockMenuOpen}
+                          className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                        >
+                          <Plus
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                            strokeWidth={1.75}
                             aria-hidden="true"
-                            onClick={() => setAddBlockMenuOpen(false)}
-                            className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] sm:hidden"
                           />
-                          <div
-                            role="menu"
-                            aria-label="Pilih blok baru"
-                            className="pb-safe fixed inset-x-0 bottom-0 z-50 flex max-h-[60dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 shadow-2xl sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:z-40 sm:mt-1.5 sm:max-h-none sm:w-72 sm:max-w-[calc(100vw-2rem)] sm:rounded-[10px] sm:border sm:p-2 sm:shadow-lg"
-                          >
-                            <div className="mb-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 sm:hidden">
-                              <span className="text-xs font-semibold text-[var(--text-primary)]">
-                                Tambah Blok
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setAddBlockMenuOpen(false)}
-                                aria-label="Tutup menu tambah blok"
-                                className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                              >
-                                <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                              </button>
-                            </div>
-                            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto sm:max-h-80">
-                              {BLOCK_MENU_GROUPS.map((group) => (
-                                <div key={group.category}>
-                                  <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                                    {group.category}
-                                  </p>
-                                  <ul className="space-y-0.5">
-                                    {group.items.map((item) => {
-                                      const Icon = item.Icon;
-                                      return (
-                                        <li key={item.id}>
-                                          <button
-                                            type="button"
-                                            role="menuitem"
-                                            onClick={() => {
-                                              setAddBlockMenuOpen(false);
-                                              window.dispatchEvent(
-                                                new CustomEvent("shanz:add-editor-block", {
-                                                  detail: { blockType: item.id },
-                                                })
-                                              );
-                                            }}
-                                            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:min-h-[36px]"
-                                          >
-                                            <Icon
-                                              className="h-4 w-4 shrink-0 text-[var(--accent)]"
-                                              strokeWidth={1.75}
-                                              aria-hidden="true"
-                                            />
-                                            <span className="min-w-0 flex-1">
-                                              <span className="block font-medium">
-                                                {item.label}
+                          <span>Tambah Blok</span>
+                        </button>
+
+                        {addBlockMenuOpen && (
+                          <>
+                            <div
+                              aria-hidden="true"
+                              onClick={() => setAddBlockMenuOpen(false)}
+                              className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] sm:hidden"
+                            />
+                            <div
+                              role="menu"
+                              aria-label="Pilih blok baru"
+                              className="pb-safe fixed inset-x-0 bottom-0 z-50 flex max-h-[60dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 shadow-2xl sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:z-40 sm:mt-1.5 sm:max-h-none sm:w-72 sm:max-w-[calc(100vw-2rem)] sm:rounded-[10px] sm:border sm:p-2 sm:shadow-lg"
+                            >
+                              <div className="mb-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 sm:hidden">
+                                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                  Tambah Blok
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setAddBlockMenuOpen(false)}
+                                  aria-label="Tutup menu tambah blok"
+                                  className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                                >
+                                  <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                                </button>
+                              </div>
+                              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto sm:max-h-80">
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAddBlockMenuOpen(false);
+                                    setAiNotesModal({ open: true, afterBlockId: null });
+                                  }}
+                                  className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] border border-[var(--accent)]/25 bg-[var(--accent)]/[0.08] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--accent)]/15 sm:min-h-[36px]"
+                                >
+                                  <Sparkles
+                                    className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block font-medium text-[var(--accent)]">
+                                      Tempel Catatan AI
+                                    </span>
+                                    <span className="block truncate text-[11px] text-[var(--text-secondary)]">
+                                      Konversi Markdown AI menjadi blok otomatis
+                                    </span>
+                                  </span>
+                                </button>
+                                {BLOCK_MENU_GROUPS.map((group) => (
+                                  <div key={group.category}>
+                                    <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                                      {group.category}
+                                    </p>
+                                    <ul className="space-y-0.5">
+                                      {group.items.map((item) => {
+                                        const Icon = item.Icon;
+                                        return (
+                                          <li key={item.id}>
+                                            <button
+                                              type="button"
+                                              role="menuitem"
+                                              onClick={() => {
+                                                setAddBlockMenuOpen(false);
+                                                window.dispatchEvent(
+                                                  new CustomEvent("shanz:add-editor-block", {
+                                                    detail: { blockType: item.id },
+                                                  })
+                                                );
+                                              }}
+                                              className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:min-h-[36px]"
+                                            >
+                                              <Icon
+                                                className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                                                strokeWidth={1.75}
+                                                aria-hidden="true"
+                                              />
+                                              <span className="min-w-0 flex-1">
+                                                <span className="block font-medium">
+                                                  {item.label}
+                                                </span>
+                                                <span className="block truncate text-[11px] text-[var(--text-secondary)]">
+                                                  {item.description}
+                                                </span>
                                               </span>
-                                              <span className="block truncate text-[11px] text-[var(--text-secondary)]">
-                                                {item.description}
-                                              </span>
-                                            </span>
-                                          </button>
-                                        </li>
-                                      );
-                                    })}
-                                  </ul>
-                                </div>
-                              ))}
+                                            </button>
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
-                          </div>
-                        </>
-                      )}
+                          </>
+                        )}
+                      </div>
                     </div>
                   )
                 ) : undefined
@@ -2660,6 +2692,9 @@ export function WorkspaceShell() {
                           activePage.parent_id ?? activePage.id,
                           activePage.is_published
                         )
+                      }
+                      onOpenAiPaste={(afterId) =>
+                        setAiNotesModal({ open: true, afterBlockId: afterId ?? null })
                       }
                       onNotify={(msg) => setSyncMessage(msg)}
                     />
@@ -2878,6 +2913,23 @@ export function WorkspaceShell() {
           }}
           onConvertToPage={handleConvertStickyToNewPage}
           onClose={() => setStickyOpen(false)}
+        />
+      )}
+
+      {aiNotesModal.open && (
+        <AiNotesModal
+          open={aiNotesModal.open}
+          onInsertBlocks={(blocks) => {
+            window.dispatchEvent(
+              new CustomEvent("shanz:insert-ai-blocks", {
+                detail: {
+                  blocks,
+                  afterBlockId: aiNotesModal.afterBlockId,
+                },
+              })
+            );
+          }}
+          onClose={() => setAiNotesModal({ open: false, afterBlockId: null })}
         />
       )}
 

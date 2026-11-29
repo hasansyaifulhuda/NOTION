@@ -21,6 +21,7 @@ import {
   Link2,
   Minimize2,
   Plus,
+  Sparkles,
   Strikethrough,
   Trash2,
   Underline as UnderlineIcon,
@@ -98,6 +99,7 @@ interface BlockEditorProps {
   onDeleteHighlight: (id: string) => Promise<void>;
   onSelectPageById: (pageId: string) => void;
   onRequestCreateSubpage: () => void;
+  onOpenAiPaste?: (afterBlockId?: string | null) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -286,6 +288,7 @@ export function BlockEditor({
   onSaveHighlight,
   onDeleteHighlight,
   onSelectPageById,
+  onOpenAiPaste,
   onNotify,
 }: BlockEditorProps) {
   const isAdmin = role === "admin";
@@ -582,20 +585,54 @@ export function BlockEditor({
         current[0]?.type === "paragraph" &&
         !(current[0]?.text ?? "").trim();
       const next = isSingleEmptyParagraph ? [customBlock] : [...current, customBlock];
-      commitBlocks(next);
+      commitBlocks(next, true);
       setEditingBlockId(null);
       onNotify?.("Hasil perhitungan berhasil disisipkan ke halaman aktif.");
+    }
+
+    function onInsertAiBlocks(event: Event) {
+      const detail = (
+        event as CustomEvent<{ blocks?: EditorBlock[]; afterBlockId?: string | null }>
+      ).detail;
+      const incoming = detail?.blocks;
+      if (!incoming || incoming.length === 0) return;
+
+      const current = blocksRef.current;
+      let next: EditorBlock[];
+      const afterIdx = detail?.afterBlockId
+        ? current.findIndex((b) => b.id === detail.afterBlockId)
+        : -1;
+
+      if (afterIdx >= 0) {
+        next = [
+          ...current.slice(0, afterIdx + 1),
+          ...incoming,
+          ...current.slice(afterIdx + 1),
+        ];
+      } else {
+        const isSingleEmptyParagraph =
+          current.length === 1 &&
+          current[0]?.type === "paragraph" &&
+          !(current[0]?.text ?? "").trim();
+        next = isSingleEmptyParagraph ? incoming : [...current, ...incoming];
+      }
+
+      commitBlocks(next, true);
+      setEditingBlockId(null);
+      onNotify?.(`${incoming.length} blok catatan AI berhasil dirapikan & disisipkan.`);
     }
 
     window.addEventListener("shanz:add-editor-block", onAddBlock);
     window.addEventListener("shanz:insert-showcase-blocks", onInsertShowcase);
     window.addEventListener("shanz:clear-editor-blocks", onClearAllBlocks);
     window.addEventListener("shanz:insert-custom-block", onInsertCustomBlock);
+    window.addEventListener("shanz:insert-ai-blocks", onInsertAiBlocks);
     return () => {
       window.removeEventListener("shanz:add-editor-block", onAddBlock);
       window.removeEventListener("shanz:insert-showcase-blocks", onInsertShowcase);
       window.removeEventListener("shanz:clear-editor-blocks", onClearAllBlocks);
       window.removeEventListener("shanz:insert-custom-block", onInsertCustomBlock);
+      window.removeEventListener("shanz:insert-ai-blocks", onInsertAiBlocks);
     };
   }, [isAdmin, insertBlockFromCatalog, commitBlocks, onNotify]);
 
@@ -765,16 +802,25 @@ export function BlockEditor({
             nextBlocks = nextBlocks.map((b) => {
               if (b.id !== replaceImgItem.blockId) return b;
               const current = normalizeBlockImages(b);
-              const updated = current.map((it) =>
-                it.id === replaceImgItem.itemId
-                  ? {
-                      ...it,
-                      fileId: replacement.fileId,
-                      src: replacement.src,
-                      alt: replacement.alt,
-                    }
-                  : it
-              );
+              const updated =
+                current.length === 0
+                  ? [
+                      {
+                        ...replacement,
+                        caption: b.caption ?? "",
+                        alt: replacement.alt || b.alt || "Gambar",
+                      },
+                    ]
+                  : current.map((it) =>
+                      it.id === replaceImgItem.itemId
+                        ? {
+                            ...it,
+                            fileId: replacement.fileId,
+                            src: replacement.src,
+                            alt: replacement.alt,
+                          }
+                        : it
+                    );
               return {
                 ...b,
                 images: updated,
@@ -1135,9 +1181,31 @@ export function BlockEditor({
       )}
 
       {blocks.length === 0 ? (
-        <p className="py-12 text-center text-sm text-[var(--text-secondary)]">
-          No materi yet
-        </p>
+        <div className="py-12 text-center">
+          <p className="text-sm text-[var(--text-secondary)]">
+            No materi yet
+          </p>
+          {isAdmin && onOpenAiPaste && (
+            <div className="print-hidden mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenAiPaste(null)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-3.5 text-xs font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/15"
+              >
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Tempel Catatan AI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => insertBlockFromCatalog("paragraph", null)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Mulai Tulis Paragraf</span>
+              </button>
+            </div>
+          )}
+        </div>
       ) : (
         <div className="space-y-3.5 pt-2">
           {(() => {
@@ -1470,6 +1538,32 @@ export function BlockEditor({
                             </button>
                           </div>
                           <div className="mt-1.5 min-h-0 flex-1 space-y-2 overflow-y-auto sm:max-h-72">
+                            {onOpenAiPaste && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setInsertMenuBlockId(null);
+                                  onOpenAiPaste(block.id);
+                                }}
+                                className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] border border-[var(--accent)]/25 bg-[var(--accent)]/[0.08] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--accent)]/15 sm:min-h-[34px] sm:py-1"
+                              >
+                                <Sparkles
+                                  className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block font-medium text-[var(--accent)]">
+                                    Tempel Catatan AI
+                                  </span>
+                                  <span className="block truncate text-[10px] text-[var(--text-secondary)]">
+                                    Konversi Markdown AI menjadi blok rapi
+                                  </span>
+                                </span>
+                              </button>
+                            )}
                             {BLOCK_MENU_GROUPS.map((group) => (
                               <div key={group.category}>
                                 <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">

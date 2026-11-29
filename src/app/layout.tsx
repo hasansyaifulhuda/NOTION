@@ -26,14 +26,14 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://shanz.my.id";
 const WEBSITE_JSON_LD = {
   "@context": "https://schema.org",
   "@type": "WebSite",
-  name: "cloudnote",
+  name: "CLOUDNOTE",
   url: "https://shanz.my.id",
 };
 
 export const metadata: Metadata = {
-  title: "cloudnote",
+  title: "CLOUDNOTE",
   description: "",
-  applicationName: "cloudnote",
+  applicationName: "CLOUDNOTE",
   metadataBase: new URL(SITE_URL),
   alternates: {
     canonical: "/",
@@ -48,15 +48,15 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: "cloudnote",
+    title: "CLOUDNOTE",
     statusBarStyle: "default",
   },
   openGraph: {
     type: "website",
     locale: "id_ID",
     url: SITE_URL,
-    siteName: "cloudnote",
-    title: "cloudnote",
+    siteName: "CLOUDNOTE",
+    title: "CLOUDNOTE",
     description: "",
   },
   robots: {

@@ -23,7 +23,7 @@ const indexHtmlPath = path.join(root, "out", "index.html");
 assert.ok(fs.existsSync(indexHtmlPath), "out/index.html must exist after static build");
 const html = fs.readFileSync(indexHtmlPath, "utf8");
 assert.ok(html.includes('lang="id"'), 'index.html must declare lang="id"');
-assert.ok(html.includes("<title>cloudnote</title>"), "index.html must contain cloudnote title");
+assert.ok(/<title>cloudnote<\/title>/i.test(html), "index.html must contain CLOUDNOTE title");
 assert.ok(html.includes("nosnippet"), "index.html must include robots nosnippet directive");
 assert.ok(html.includes("application/ld+json"), "index.html must contain WebSite JSON-LD");
 assert.ok(html.includes('rel="manifest"'), "index.html must link manifest.json");

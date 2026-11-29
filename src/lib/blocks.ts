@@ -1,12 +1,14 @@
-import { sanitizeEditorBlock } from "@/lib/sanitize";
+import { sanitizeEditorBlock, sanitizeImageUrl } from "@/lib/sanitize";
 import type {
   AccessRole,
+  CalloutTheme,
   ContentBlock,
   EditorBlock,
   EditorBlockType,
   FolderContentSection,
   ImageBlockItem,
   PageMeta,
+  TableScale,
   TiptapDocument,
   WorkspacePage,
 } from "@/types/workspace";
@@ -828,4 +830,546 @@ export function parseBlocksFromPage(page: WorkspacePage): EditorBlock[] {
   }
 
   return [];
+}
+
+export function stripInlineMarkup(raw: string): string {
+  return raw
+    .replace(/\[color:#[0-9a-fA-F]{3,8}\]/g, "")
+    .replace(/\[\/color\]/g, "")
+    .replace(/<\/?sup>/g, "")
+    .replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/(\*\*|__|~~|\*|`|\$)/g, "")
+    .replace(/\^\{([^}]+)\}/g, "$1")
+    .replace(/\^/g, "")
+    .trim();
+}
+
+export function normalizeColumnWeights(weights: number[], colCount: number): number[] {
+  const safe = Array.from({ length: colCount }, (_, i) => {
+    const val = weights[i];
+    return typeof val === "number" && Number.isFinite(val) && val > 0 ? val : 1;
+  });
+  const total = safe.reduce((sum, w) => sum + w, 0);
+  return safe.map((w) => (w / total) * 100);
+}
+
+export function computeAutoFitTableLayout(
+  rows: string[][],
+  currentScale?: TableScale
+): { colWidths: number[]; tableScale: TableScale; tableLayoutMode: "autoFit" } {
+  const colCount = Math.max(1, rows[0]?.length ?? 1);
+  const rawWeights = Array.from({ length: colCount }, (_, cIdx) => {
+    let maxLineLen = 2;
+    for (const row of rows) {
+      const cellText = stripInlineMarkup(row[cIdx] ?? "");
+      for (const line of cellText.split("\n")) {
+        const len = line.trim().length;
+        if (len > maxLineLen) maxLineLen = len;
+      }
+    }
+    const clamped = Math.min(34, Math.max(3, maxLineLen));
+    return Math.pow(clamped, 0.78);
+  });
+
+  const minFloorPct = Math.min(8, Math.floor(65 / colCount));
+  const percents = normalizeColumnWeights(rawWeights, colCount).map((p) =>
+    Math.max(minFloorPct, p)
+  );
+  const colWidths = normalizeColumnWeights(percents, colCount).map(
+    (p) => Math.round(p * 10) / 10
+  );
+  const tableScale: TableScale =
+    colCount >= 9 ? 75 : colCount >= 7 ? 85 : currentScale ?? 100;
+  return {
+    colWidths,
+    tableScale,
+    tableLayoutMode: "autoFit",
+  };
+}
+
+const AI_MATH_SIGNAL_REGEX = /[=+\-*/^×÷≤≥≠≈±<>_\\()]/;
+
+function isAiMathToken(rawInner: string): boolean {
+  const trimmed = rawInner.trim();
+  if (!trimmed) return false;
+  if (AI_MATH_SIGNAL_REGEX.test(trimmed)) return true;
+  return rawInner === trimmed && !/\s/.test(trimmed) && /^[A-Za-z0-9.,:/]+$/.test(trimmed);
+}
+
+function formatAiMathOps(expr: string): string {
+  return expr
+    .replace(/\\text\{([^{}]+)\}/g, "$1")
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1/$2")
+    .replace(/\\times\b/g, "×")
+    .replace(/\\cdot\b/g, "·")
+    .replace(/\\div\b/g, "÷")
+    .replace(/\\pm\b/g, "±")
+    .replace(/\\leq?\b/g, "≤")
+    .replace(/\\geq?\b/g, "≥")
+    .replace(/\\neq?\b/g, "≠")
+    .replace(/\\approx\b/g, "≈")
+    .replace(/\\(?:rightarrow|to)\b/g, "→")
+    .replace(/\\leftarrow\b/g, "←")
+    .replace(/\\infty\b/g, "∞");
+}
+
+function convertAiExponents(segment: string): string {
+  return segment
+    .replace(/\^\{([^}\n]+)\}/g, "<sup>$1</sup>")
+    .replace(
+      /([A-Za-z0-9)\]])\^([+-]?\d+|[A-Za-z])(?![A-Za-z0-9_])/g,
+      "$1<sup>$2</sup>"
+    );
+}
+
+export function normalizeAiInlineText(input: string): string {
+  if (!input) return "";
+  const codeSpanRegex = /(`[^`\n]+`)/g;
+  return input
+    .split(codeSpanRegex)
+    .map((segment) => {
+      if (segment.startsWith("`") && segment.endsWith("`")) return segment;
+      const withMath = segment.replace(
+        /\$\$([^$\n]+?)\$\$|\$([^$\n]+?)\$/g,
+        (full, blockMath: string | undefined, inlineMath: string | undefined) => {
+          const inner = blockMath ?? inlineMath ?? "";
+          if (!isAiMathToken(inner)) return full;
+          return convertAiExponents(formatAiMathOps(inner.trim()));
+        }
+      );
+      const withExp = convertAiExponents(withMath);
+      return withExp.replace(
+        /(?<![A-Za-z0-9_])_([^_\n]+)_(?![A-Za-z0-9_])/g,
+        "*$1*"
+      );
+    })
+    .join("");
+}
+
+function mapAiCodeLanguage(rawLang: string): string {
+  const lower = rawLang.trim().toLowerCase();
+  if (!lower || lower === "text" || lower === "txt" || lower === "plain" || lower === "plaintext") {
+    return "";
+  }
+  if (lower === "cisco" || lower === "ios") return "cisco";
+  if (lower === "mikrotik" || lower === "routeros" || lower === "rsc") return "mikrotik";
+  if (
+    lower === "bash" ||
+    lower === "sh" ||
+    lower === "shell" ||
+    lower === "zsh" ||
+    lower === "linux" ||
+    lower === "console" ||
+    lower === "terminal"
+  ) {
+    return "bash";
+  }
+  if (lower === "py") return "python";
+  if (lower === "js") return "javascript";
+  if (lower === "ts") return "typescript";
+  if (lower === "c++" || lower === "cxx") return "cpp";
+  if (lower === "yml") return "yaml";
+  if (lower === "htm") return "html";
+  if (lower === "output") return "output";
+  if (lower === "mermaid") return "mermaid";
+  return lower;
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
+  // Respect escaped pipes \| inside cells.
+  const cells: string[] = [];
+  let current = "";
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] === "\\" && trimmed[i + 1] === "|") {
+      current += "|";
+      i += 1;
+    } else if (trimmed[i] === "|") {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += trimmed[i];
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes("-") || !trimmed.includes("|")) return false;
+  const cells = splitMarkdownTableRow(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function resolveCalloutFromQuoteLines(
+  lines: string[]
+): { isCallout: boolean; theme: CalloutTheme; icon: EditorBlock["icon"]; text: string } {
+  const first = (lines[0] ?? "").trim();
+  const rest = lines.slice(1);
+
+  const admonitionMatch = first.match(
+    /^\[!(NOTE|INFO|TIP|WARNING|IMPORTANT|CAUTION)\]\s*(.*)$/i
+  );
+  if (admonitionMatch) {
+    const kind = admonitionMatch[1]!.toUpperCase();
+    const firstRemainder = admonitionMatch[2]?.trim() ?? "";
+    const body = [firstRemainder, ...rest]
+      .filter((l) => l.trim().length > 0)
+      .map((l) => normalizeAiInlineText(l))
+      .join("\n");
+    if (kind === "TIP") {
+      return { isCallout: true, theme: "tips", icon: "lightbulb", text: body };
+    }
+    if (kind === "WARNING") {
+      return { isCallout: true, theme: "warning", icon: "alert", text: body };
+    }
+    if (kind === "IMPORTANT" || kind === "CAUTION") {
+      return { isCallout: true, theme: "important", icon: "check", text: body };
+    }
+    return { isCallout: true, theme: "info", icon: "info", text: body };
+  }
+
+  const labelCallout = first.match(
+    /^(?:(\*\*|)?(Catatan|Info|Tips|Peringatan|Perhatian|Penting)(?:\*\*)?\s*:?\s*|([💡⚠️❗🔴📌ℹ️])\s*)(.*)$/i
+  );
+  if (labelCallout && (labelCallout[2] || labelCallout[3])) {
+    const keyword = (labelCallout[2] ?? "").toLowerCase();
+    const emoji = labelCallout[3] ?? "";
+    const remainder = labelCallout[4]?.trim() ?? "";
+    let theme: CalloutTheme = "info";
+    let icon: EditorBlock["icon"] = "info";
+    if (keyword === "tips" || emoji === "💡") {
+      theme = "tips";
+      icon = "lightbulb";
+    } else if (keyword === "peringatan" || keyword === "perhatian" || emoji === "⚠️") {
+      theme = "warning";
+      icon = "alert";
+    } else if (keyword === "penting" || emoji === "❗" || emoji === "🔴") {
+      theme = "important";
+      icon = "check";
+    }
+    const prefix = labelCallout[2] ? `**${labelCallout[2]}:** ` : "";
+    const firstBody = `${prefix}${remainder}`.trim();
+    const body = [firstBody, ...rest]
+      .filter((l) => l.trim().length > 0)
+      .map((l) => normalizeAiInlineText(l))
+      .join("\n");
+    return { isCallout: true, theme, icon, text: body };
+  }
+
+  return {
+    isCallout: false,
+    theme: "info",
+    icon: "info",
+    text: lines.map((l) => normalizeAiInlineText(l)).join("\n"),
+  };
+}
+
+function parseImageLine(trimmed: string): EditorBlock | null {
+  const slotMatch = trimmed.match(/^\[(?:GAMBAR|IMAGE|FOTO)\s*(?::\s*(.+?))?\]$/i);
+  if (slotMatch) {
+    const desc = (slotMatch[1] ?? "").trim() || "Sisipkan gambar";
+    return {
+      id: crypto.randomUUID(),
+      type: "image",
+      src: "",
+      alt: desc,
+      caption: desc,
+      width: "100%",
+      align: "center",
+    };
+  }
+
+  const mdImgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+  if (mdImgMatch) {
+    const alt = mdImgMatch[1]?.trim() || "Gambar";
+    const rawUrl = mdImgMatch[2]?.trim() ?? "";
+    const safeUrl = sanitizeImageUrl(rawUrl);
+    if (safeUrl) {
+      const fileId = extractDriveFileId(safeUrl);
+      return {
+        id: crypto.randomUUID(),
+        type: "image",
+        fileId,
+        src: safeUrl,
+        alt,
+        caption: "",
+        width: "100%",
+        align: "center",
+        images: [
+          {
+            id: crypto.randomUUID(),
+            fileId,
+            src: safeUrl,
+            alt,
+            caption: "",
+            width: "100%",
+          },
+        ],
+      };
+    }
+    return {
+      id: crypto.randomUUID(),
+      type: "image",
+      src: "",
+      alt,
+      caption: alt,
+      width: "100%",
+      align: "center",
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Converts AI-generated Markdown text into native CLOUDNOTE EditorBlock items
+ * (headings, paragraphs with bold/italic/code/superscript, lists, callouts,
+ * syntax-highlighted code blocks, dividers, Auto-Fit tables, and [GAMBAR: ...] slots).
+ */
+export function parseAiMarkdownToBlocks(rawMarkdown: string): EditorBlock[] {
+  const lines = rawMarkdown.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: EditorBlock[] = [];
+  let i = 0;
+
+  const isBlockBoundary = (line: string): boolean => {
+    const t = line.trim();
+    if (!t) return true;
+    if (/^(?:```|~~~)/.test(t)) return true;
+    if (/^#{1,6}\s+/.test(t)) return true;
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(t)) return true;
+    if (/^>/.test(t)) return true;
+    if (/^(?:[-*+•]\s+|\d+[.)]\s+)/.test(t)) return true;
+    if (/^\[(?:GAMBAR|IMAGE|FOTO)(?:\s*:[^\]]*)?\]$/i.test(t)) return true;
+    if (/^!\[[^\]]*\]\([^)]+\)$/.test(t)) return true;
+    return false;
+  };
+
+  while (i < lines.length) {
+    const rawLine = lines[i] ?? "";
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // 1. Fenced code block (```lang or ~~~lang)
+    const fenceMatch = trimmed.match(/^(```+|~~~+)\s*([A-Za-z0-9_+#-]*)/);
+    if (fenceMatch) {
+      const fenceChar = fenceMatch[1]![0]!;
+      const fenceLen = fenceMatch[1]!.length;
+      const lang = mapAiCodeLanguage(fenceMatch[2] ?? "");
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length) {
+        const cur = lines[i] ?? "";
+        const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
+        if (closeRe.test(cur.trim())) {
+          i += 1;
+          break;
+        }
+        codeLines.push(cur);
+        i += 1;
+      }
+      blocks.push({
+        id: crypto.randomUUID(),
+        type: "codeBlock",
+        language: lang,
+        code: codeLines.join("\n"),
+        wrap: false,
+      });
+      continue;
+    }
+
+    // 2. Divider
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push({ id: crypto.randomUUID(), type: "divider" });
+      i += 1;
+      continue;
+    }
+
+    // 3. [GAMBAR: ...] slot or ![alt](url)
+    const imageBlock = parseImageLine(trimmed);
+    if (imageBlock) {
+      blocks.push(imageBlock);
+      i += 1;
+      continue;
+    }
+
+    // 4. Headings (# to ###, ####+ mapped to heading3)
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      const hType: EditorBlockType =
+        level === 1 ? "heading1" : level === 2 ? "heading2" : "heading3";
+      blocks.push({
+        id: crypto.randomUUID(),
+        type: hType,
+        text: normalizeAiInlineText(headingMatch[2]!.trim()),
+      });
+      i += 1;
+      continue;
+    }
+
+    // 5. Markdown Table (header |...| + separator |---| + rows)
+    if (
+      trimmed.includes("|") &&
+      i + 1 < lines.length &&
+      isMarkdownTableSeparator(lines[i + 1] ?? "")
+    ) {
+      const rawTableRows: string[][] = [];
+      rawTableRows.push(splitMarkdownTableRow(trimmed));
+      i += 2; // Skip separator row
+      while (i < lines.length) {
+        const rowLine = (lines[i] ?? "").trim();
+        if (!rowLine || !rowLine.includes("|") || isMarkdownTableSeparator(rowLine)) {
+          break;
+        }
+        rawTableRows.push(splitMarkdownTableRow(rowLine));
+        i += 1;
+      }
+      const colCount = Math.max(
+        1,
+        ...rawTableRows.map((row) => row.length)
+      );
+      const normalizedRows = rawTableRows.map((row) =>
+        Array.from({ length: colCount }, (_, cIdx) =>
+          normalizeAiInlineText(row[cIdx] ?? "")
+        )
+      );
+      const layout = computeAutoFitTableLayout(normalizedRows);
+      blocks.push({
+        id: crypto.randomUUID(),
+        type: "table",
+        rows: normalizedRows,
+        colWidths: layout.colWidths,
+        tableScale: layout.tableScale,
+        tableLayoutMode: layout.tableLayoutMode,
+      });
+      continue;
+    }
+
+    // 6. Blockquote & Callout (> ...)
+    if (trimmed.startsWith(">")) {
+      const quoteLines: string[] = [];
+      while (i < lines.length) {
+        const qt = (lines[i] ?? "").trim();
+        if (!qt.startsWith(">")) break;
+        quoteLines.push(qt.replace(/^>\s?/, ""));
+        i += 1;
+      }
+      const resolved = resolveCalloutFromQuoteLines(quoteLines);
+      if (resolved.isCallout) {
+        blocks.push({
+          id: crypto.randomUUID(),
+          type: "callout",
+          icon: resolved.icon,
+          calloutTheme: resolved.theme,
+          text: resolved.text,
+        });
+      } else {
+        blocks.push({
+          id: crypto.randomUUID(),
+          type: "quote",
+          text: resolved.text,
+        });
+      }
+      continue;
+    }
+
+    // 7. To-do checklist (- [ ] / - [x])
+    if (/^[-*+]\s+\[[ xX]\]\s+/.test(trimmed)) {
+      const items: Array<{ id: string; text: string; checked: boolean }> = [];
+      while (i < lines.length) {
+        const lt = (lines[i] ?? "").trim();
+        const taskMatch = lt.match(/^[-*+]\s+\[([ xX])\]\s+(.*)$/);
+        if (!taskMatch) break;
+        items.push({
+          id: crypto.randomUUID(),
+          checked: taskMatch[1]!.toLowerCase() === "x",
+          text: normalizeAiInlineText(taskMatch[2]!.trim()),
+        });
+        i += 1;
+      }
+      if (items.length > 0) {
+        blocks.push({ id: crypto.randomUUID(), type: "todo", items });
+      }
+      continue;
+    }
+
+    // 8. Bullet List (- / * / + / •)
+    if (/^[-*+•]\s+/.test(trimmed)) {
+      const bulletItems: string[] = [];
+      while (i < lines.length) {
+        const lt = (lines[i] ?? "").trim();
+        if (/^[-*+]\s+\[[ xX]\]\s+/.test(lt)) break;
+        const bMatch = lt.match(/^[-*+•]\s+(.*)$/);
+        if (!bMatch) break;
+        bulletItems.push(normalizeAiInlineText(bMatch[1]!.trim()));
+        i += 1;
+      }
+      if (bulletItems.length > 0) {
+        blocks.push({
+          id: crypto.randomUUID(),
+          type: "bulletList",
+          text: bulletItems.join("\n"),
+        });
+      }
+      continue;
+    }
+
+    // 9. Numbered List (1. / 1) )
+    if (/^\d+[.)]\s+/.test(trimmed)) {
+      const orderedItems: string[] = [];
+      while (i < lines.length) {
+        const lt = (lines[i] ?? "").trim();
+        const oMatch = lt.match(/^\d+[.)]\s+(.*)$/);
+        if (!oMatch) break;
+        orderedItems.push(normalizeAiInlineText(oMatch[1]!.trim()));
+        i += 1;
+      }
+      if (orderedItems.length > 0) {
+        blocks.push({
+          id: crypto.randomUUID(),
+          type: "orderedList",
+          text: orderedItems.join("\n"),
+        });
+      }
+      continue;
+    }
+
+    // 10. Paragraph (collect contiguous lines until blank or next block element)
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const curRaw = lines[i] ?? "";
+      const curTrimmed = curRaw.trim();
+      if (!curTrimmed) break;
+      if (paraLines.length > 0) {
+        if (isBlockBoundary(curRaw)) break;
+        if (
+          curTrimmed.includes("|") &&
+          i + 1 < lines.length &&
+          isMarkdownTableSeparator(lines[i + 1] ?? "")
+        ) {
+          break;
+        }
+      }
+      paraLines.push(normalizeAiInlineText(curTrimmed));
+      i += 1;
+    }
+    if (paraLines.length > 0) {
+      blocks.push({
+        id: crypto.randomUUID(),
+        type: "paragraph",
+        text: paraLines.join("\n"),
+      });
+    }
+  }
+
+  return blocks;
 }

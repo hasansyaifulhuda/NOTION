@@ -510,7 +510,114 @@ export function ImageBlockView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightboxIdx, items.length]);
 
-  if (items.length === 0) return null;
+  if (items.length === 0) {
+    const slotLabel = (block.caption || block.alt || "Sisipkan gambar").trim();
+    return (
+      <figure
+        ref={wrapperRef}
+        className="my-3 rounded-[10px] border border-dashed border-[var(--border-control)] bg-[var(--bg-surface)]/55 p-4 text-center"
+      >
+        <div className="mx-auto flex max-w-md flex-col items-center gap-2">
+          <span className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--accent)]">
+            <ImagePlus className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+            Slot Gambar
+          </p>
+          {isAdmin ? (
+            <input
+              id={`img-slot-caption-${block.id}`}
+              name={`img-slot-caption-${block.id}`}
+              type="text"
+              autoComplete="off"
+              value={block.caption ?? block.alt ?? ""}
+              onChange={(e) => onChange({ caption: e.target.value, alt: e.target.value })}
+              placeholder="Deskripsi gambar yang perlu disisipkan..."
+              aria-label="Deskripsi slot gambar"
+              className="w-full bg-transparent text-center text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+            />
+          ) : (
+            <p className="text-sm text-[var(--text-primary)]">{slotLabel}</p>
+          )}
+
+          {isAdmin && (
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReplacePhotoFromDrive(block.id);
+                }}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-contrast)] transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                <ImagePlus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Unggah ke Drive</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setUrlInputOpen((prev) => !prev);
+                }}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Link2 className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Tempel URL Gambar</span>
+              </button>
+            </div>
+          )}
+
+          {isAdmin && urlInputOpen && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const safe = sanitizeImageUrl(draftUrl);
+                if (!safe) return;
+                const fileId = extractDriveFileId(safe);
+                const newItem: ImageBlockItem = {
+                  id: crypto.randomUUID(),
+                  fileId,
+                  src: safe,
+                  alt: slotLabel || "Gambar",
+                  caption: slotLabel,
+                  width: "100%",
+                };
+                onChange({
+                  images: [newItem],
+                  src: safe,
+                  fileId,
+                  alt: newItem.alt,
+                });
+                setDraftUrl("");
+                setUrlInputOpen(false);
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="mt-2 flex w-full items-center gap-1.5"
+            >
+              <input
+                id={`img-slot-url-${block.id}`}
+                name={`img-slot-url-${block.id}`}
+                type="url"
+                autoComplete="off"
+                autoFocus
+                value={draftUrl}
+                onChange={(e) => setDraftUrl(e.target.value)}
+                placeholder="https://..."
+                aria-label="URL gambar HTTPS"
+                className="min-h-[34px] min-w-0 flex-1 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)]"
+              />
+              <button
+                type="submit"
+                className="min-h-[34px] rounded-[6px] bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+              >
+                Simpan
+              </button>
+            </form>
+          )}
+        </div>
+      </figure>
+    );
+  }
 
   const blockWidthPct = liveBlockPct ?? parseWidthPct(block.width);
   const align = block.align ?? "center";

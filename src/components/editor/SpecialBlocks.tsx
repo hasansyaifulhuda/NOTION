@@ -22,7 +22,12 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { extractDriveFileId } from "@/lib/blocks";
+import {
+  computeAutoFitTableLayout,
+  extractDriveFileId,
+  normalizeColumnWeights as normalizeColumnPercents,
+  stripInlineMarkup as stripInlineFormatting,
+} from "@/lib/blocks";
 import {
   normalizeAndSanitizeUrl,
   sanitizeImageUrl,
@@ -189,27 +194,7 @@ export function AutoGrowCellTextarea({
   );
 }
 
-function normalizeColumnPercents(weights: number[], colCount: number): number[] {
-  const safe = Array.from({ length: colCount }, (_, i) => {
-    const val = weights[i];
-    return typeof val === "number" && Number.isFinite(val) && val > 0 ? val : 1;
-  });
-  const total = safe.reduce((sum, w) => sum + w, 0);
-  return safe.map((w) => (w / total) * 100);
-}
-
-export function stripInlineFormatting(raw: string): string {
-  return raw
-    .replace(/\[color:#[0-9a-fA-F]{3,8}\]/g, "")
-    .replace(/\[\/color\]/g, "")
-    .replace(/<\/?sup>/g, "")
-    .replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/(\*\*|__|~~|\*|`|\$)/g, "")
-    .replace(/\^\{([^}]+)\}/g, "$1")
-    .replace(/\^/g, "")
-    .trim();
-}
+export { stripInlineFormatting };
 
 export function isNumericCellText(raw: string): boolean {
   const plain = stripInlineFormatting(raw);
@@ -237,43 +222,20 @@ export function computeSmartTablePatch(
     };
   }
 
-  // Measure visible character length per column so short bit/numeric columns shrink
-  // proportionally while wide explanation columns gain breathing room.
-  const rawWeights = Array.from({ length: colCount }, (_, cIdx) => {
-    let maxLineLen = 2;
-    for (const row of rows) {
-      const cellText = stripInlineFormatting(row[cIdx] ?? "");
-      for (const line of cellText.split("\n")) {
-        const len = line.trim().length;
-        if (len > maxLineLen) maxLineLen = len;
-      }
-    }
-    const clamped = Math.min(34, Math.max(3, maxLineLen));
-    return Math.pow(clamped, 0.78);
-  });
-
-  const minFloorPct = Math.min(8, Math.floor(65 / colCount));
-  let percents = normalizeColumnPercents(rawWeights, colCount);
-  percents = percents.map((p) => Math.max(minFloorPct, p));
-  const finalPercents = normalizeColumnPercents(percents, colCount).map(
-    (p) => Math.round(p * 10) / 10
-  );
-
+  const autoFit = computeAutoFitTableLayout(rows, block.tableScale);
   if (preset === "compact") {
     const compactScale: TableScale = colCount >= 9 ? 65 : 75;
     return {
-      colWidths: finalPercents,
+      colWidths: autoFit.colWidths,
       tableScale: compactScale,
       customHeight: null,
       tableLayoutMode: "compact",
     };
   }
 
-  const autoScale: TableScale =
-    colCount >= 9 ? 75 : colCount >= 7 ? 85 : block.tableScale ?? 100;
   return {
-    colWidths: finalPercents,
-    tableScale: autoScale,
+    colWidths: autoFit.colWidths,
+    tableScale: autoFit.tableScale,
     customHeight: null,
     tableLayoutMode: "autoFit",
   };
