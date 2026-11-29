@@ -66,13 +66,12 @@ export const metadata: Metadata = {
   },
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("cloudnote_theme");var m=t==="light"?"light":"dark";var r=document.documentElement;r.setAttribute("data-theme",m);r.classList.toggle("dark",m==="dark");}catch(e){}})();`;
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#FAF8F4" },
-    { media: "(prefers-color-scheme: dark)", color: "#171614" },
-  ],
+  themeColor: "#171614",
 };
 
 export default function RootLayout({
@@ -83,10 +82,12 @@ export default function RootLayout({
   return (
     <html
       lang="id"
+      data-theme="dark"
       suppressHydrationWarning
-      className={`${plusJakartaSans.variable} ${newsreader.variable} ${ibmPlexMono.variable}`}
+      className={`dark ${plusJakartaSans.variable} ${newsreader.variable} ${ibmPlexMono.variable}`}
     >
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBSITE_JSON_LD) }}

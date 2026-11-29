@@ -136,7 +136,7 @@ function syncUrlQuery(slug: string | null) {
 
 export function WorkspaceShell() {
   const [auth, setAuth] = useState<AuthState>(GUEST_STATE);
-  const [theme, setTheme] = useState<ThemeMode>("light");
+  const [theme, setTheme] = useState<ThemeMode>("dark");
   const [homeTab, setHomeTab] = useState<HomeTab>("public");
 
   const [loginModalOpen, setLoginModalOpen] = useState(false);
@@ -197,6 +197,12 @@ export function WorkspaceShell() {
   const applyTheme = useCallback((nextTheme: ThemeMode) => {
     setTheme(nextTheme);
     document.documentElement.setAttribute("data-theme", nextTheme);
+    document.documentElement.classList.toggle("dark", nextTheme === "dark");
+    try {
+      window.localStorage.setItem("cloudnote_theme", nextTheme);
+    } catch {
+      // Ignore storage restrictions in private browsing mode.
+    }
   }, []);
 
   const navigateToTarget = useCallback(
@@ -399,9 +405,17 @@ export function WorkspaceShell() {
 
       if (!active) return;
 
-      if (savedTheme === "dark" || savedTheme === "light") {
-        applyTheme(savedTheme);
-      }
+      const storedLocalTheme =
+        typeof window !== "undefined"
+          ? window.localStorage.getItem("cloudnote_theme")
+          : null;
+      const resolvedTheme: ThemeMode =
+        savedTheme === "light" || savedTheme === "dark"
+          ? savedTheme
+          : storedLocalTheme === "light" || storedLocalTheme === "dark"
+            ? storedLocalTheme
+            : "dark";
+      applyTheme(resolvedTheme);
 
       setPageMarks(marks);
       setAuth(authState);
