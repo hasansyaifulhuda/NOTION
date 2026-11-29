@@ -69,10 +69,8 @@ import { CommandPalette } from "@/components/CommandPalette";
 import {
   blocksToMarkdown,
   collectSubtreeIds,
-  DEFAULT_FOLDER_CATEGORIES,
   getAncestorChain,
   getFolderContentSections,
-  getFolderSectionId,
   getItemGroupSectionId,
   getPageDepth,
   isFolderPage,
@@ -81,7 +79,6 @@ import {
   isSectionPage,
   mergePageDocMeta,
   parseBlocksFromPage,
-  resolveFolderSectionId,
 } from "@/lib/blocks";
 import { buildJsonBackup, downloadTextFile } from "@/lib/storage/gdrive";
 import {
@@ -98,7 +95,6 @@ import {
 import { FolderSectionModal } from "@/components/FolderSectionModal";
 import {
   HomeDirectoryView,
-  type FolderSectionItem,
   type HomeTab,
 } from "@/components/HomeDirectoryView";
 import { MaterialFormModal } from "@/components/MaterialFormModal";
@@ -506,19 +502,6 @@ export function WorkspaceShell() {
     [pages]
   );
 
-  const visiblePages = useMemo(
-    () => pages.filter((item) => !item.deleted_at),
-    [pages]
-  );
-
-  const sectionPages = useMemo(
-    () =>
-      visiblePages.filter(
-        (item) => isSectionPage(item) && !isLegacyMainSection(item)
-      ),
-    [visiblePages]
-  );
-
   const contentPages = useMemo(
     () =>
       pages.filter((item) => isPageAccessibleToRole(item, pagesById, auth.role)),
@@ -721,72 +704,11 @@ export function WorkspaceShell() {
     }
   }
 
-  async function materializeVirtualCategories(
-    categories: FolderSectionItem[]
-  ): Promise<Map<string, string>> {
-    const idMap = new Map<string, string>();
-    for (let i = 0; i < categories.length; i++) {
-      const cat = categories[i]!;
-      const created = await persistAdminCreate(
-        {
-          id: crypto.randomUUID(),
-          parent_id: null,
-          slug: buildSlug(`kategori-${cat.title}`),
-          title: cat.title,
-          icon: null,
-          cover_url: null,
-          content_md: "",
-          blocks: {
-            type: "doc",
-            content: [],
-            meta: { is_section: true, is_public: cat.isPublic },
-          },
-          position: i,
-          is_published: true,
-          deleted_at: null,
-        },
-        false,
-        true
-      );
-      if (created) idMap.set(cat.id, created.id);
-    }
-
-    const existingFolders = pagesRef.current.filter(
-      (p) => !p.deleted_at && !isSectionPage(p) && p.parent_id === null
-    );
-    for (const folder of existingFolders) {
-      const resolvedVirtual = resolveFolderSectionId(folder, categories);
-      const mappedId = resolvedVirtual ? idMap.get(resolvedVirtual) : undefined;
-      if (mappedId) {
-        const nextBlocks = mergePageDocMeta(folder.blocks, { section_id: mappedId });
-        await persistAdminPatch(folder, { blocks: nextBlocks }, "");
-      }
-    }
-    return idMap;
-  }
-
   async function handleCreateFolderInline(
     title: string,
-    isPublished: boolean,
-    sectionId?: string
+    isPublished: boolean
   ) {
     if (auth.role !== "admin" || isOffline) return;
-    let resolvedSectionId = sectionId;
-    if (
-      sectionPages.length === 0 &&
-      resolvedSectionId &&
-      DEFAULT_FOLDER_CATEGORIES.some((c) => c.id === resolvedSectionId)
-    ) {
-      const idMap = await materializeVirtualCategories(
-        DEFAULT_FOLDER_CATEGORIES.map((c) => ({
-          ...c,
-          isPublic: true,
-          isVirtual: true,
-        }))
-      );
-      resolvedSectionId = idMap.get(resolvedSectionId) ?? resolvedSectionId;
-    }
-
     await persistAdminCreate(
       {
         id: crypto.randomUUID(),
@@ -799,114 +721,12 @@ export function WorkspaceShell() {
         blocks: {
           type: "doc",
           content: [{ type: "paragraph" }],
-          ...(resolvedSectionId ? { meta: { section_id: resolvedSectionId } } : {}),
         },
         position: pagesRef.current.length,
         is_published: isPublished,
         deleted_at: null,
       },
       false
-    );
-  }
-
-  async function handleCreateFilter(
-    title: string,
-    isPublic: boolean,
-    currentCategories: FolderSectionItem[]
-  ) {
-    if (auth.role !== "admin" || isOffline) return;
-    if (sectionPages.length === 0) {
-      await materializeVirtualCategories(currentCategories);
-    }
-    await persistAdminCreate(
-      {
-        id: crypto.randomUUID(),
-        parent_id: null,
-        slug: buildSlug(`kategori-${title}`),
-        title,
-        icon: null,
-        cover_url: null,
-        content_md: "",
-        blocks: {
-          type: "doc",
-          content: [],
-          meta: { is_section: true, is_public: isPublic },
-        },
-        position: currentCategories.length,
-        is_published: true,
-        deleted_at: null,
-      },
-      false
-    );
-  }
-
-  async function handleToggleFilterVisibility(
-    section: FolderSectionItem,
-    currentCategories: FolderSectionItem[]
-  ) {
-    if (auth.role !== "admin" || isOffline) return;
-    const nextPublic = !section.isPublic;
-    const statusMsg = nextPublic
-      ? `Filter "${section.title}" diubah ke Public.`
-      : `Filter "${section.title}" diubah ke Private (tersembunyi dari Guest).`;
-
-    if (section.isVirtual || !section.page) {
-      const updated = currentCategories.map((c) =>
-        c.id === section.id ? { ...c, isPublic: nextPublic } : c
-      );
-      await materializeVirtualCategories(updated);
-      setSyncMessage(statusMsg);
-      return;
-    }
-
-    const nextBlocks = mergePageDocMeta(section.page.blocks, {
-      is_public: nextPublic,
-    });
-    await persistAdminPatch(section.page, { blocks: nextBlocks }, statusMsg);
-  }
-
-  async function handleDeleteFilter(
-    section: FolderSectionItem,
-    remainingCategories: FolderSectionItem[]
-  ) {
-    if (auth.role !== "admin" || isOffline) return;
-    if (section.isVirtual || !section.page) {
-      await materializeVirtualCategories(remainingCategories);
-      setSyncMessage(`Filter "${section.title}" dihapus.`);
-      return;
-    }
-
-    // Never delete folders when removing a filter pill: migrate category to the first remaining active filter.
-    const fallbackId = remainingCategories[0]?.id;
-    const affectedFolders = pagesRef.current.filter(
-      (f) => !isSectionPage(f) && f.parent_id === null && getFolderSectionId(f) === section.id
-    );
-    for (const folder of affectedFolders) {
-      const nextBlocks = mergePageDocMeta(folder.blocks, {
-        section_id: fallbackId,
-      });
-      await persistAdminPatch(folder, { blocks: nextBlocks }, "");
-    }
-    await handleDeletePermanent(section.page);
-    setSyncMessage(`Filter "${section.title}" dihapus. Seluruh folder tetap aman.`);
-  }
-
-  async function handleMoveFolderToSection(
-    folder: WorkspacePage,
-    targetSectionId: string,
-    currentCategories: FolderSectionItem[]
-  ) {
-    if (auth.role !== "admin" || isOffline) return;
-    let resolvedTarget = targetSectionId;
-    if (sectionPages.length === 0) {
-      const idMap = await materializeVirtualCategories(currentCategories);
-      resolvedTarget = idMap.get(targetSectionId) ?? targetSectionId;
-    }
-    const nextBlocks = mergePageDocMeta(folder.blocks, { section_id: resolvedTarget });
-    await persistAdminPatch(
-      folder,
-      { blocks: nextBlocks },
-      `Filter folder "${folder.title}" diperbarui.`
     );
   }
 
@@ -2394,25 +2214,12 @@ export function WorkspaceShell() {
             activeTab={homeTab}
             loading={status === "loading"}
             folders={rootFolders}
-            sections={sectionPages}
             pageMarks={pageMarks}
             onChangeTab={setHomeTab}
             onSelectPage={(id) => navigateToPage(id)}
             onSidePeek={(folder) => setSidePeekPage(folder)}
-            onCreateFolder={(title, isPublished, sectionId) =>
-              void handleCreateFolderInline(title, isPublished, sectionId)
-            }
-            onCreateFilter={(title, isPublic, currentCategories) =>
-              void handleCreateFilter(title, isPublic, currentCategories)
-            }
-            onToggleFilterVisibility={(sec, currentCategories) =>
-              void handleToggleFilterVisibility(sec, currentCategories)
-            }
-            onDeleteFilter={(sec, remaining) =>
-              void handleDeleteFilter(sec, remaining)
-            }
-            onMoveFolderToSection={(folder, targetSectionId, currentCategories) =>
-              void handleMoveFolderToSection(folder, targetSectionId, currentCategories)
+            onCreateFolder={(title, isPublished) =>
+              void handleCreateFolderInline(title, isPublished)
             }
             onReorderFolder={(group, idx, dir) =>
               void handleReorderFolder(group, idx, dir)

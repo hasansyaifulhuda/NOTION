@@ -74,12 +74,6 @@ export function normalizeBlockImages(block: EditorBlock): ImageBlockItem[] {
   return [];
 }
 
-export const DEFAULT_FOLDER_CATEGORIES: Array<{ id: string; title: string }> = [
-  { id: "cat-linux", title: "Linux" },
-  { id: "cat-mikrotik", title: "MikroTik" },
-  { id: "cat-cisco", title: "Cisco" },
-];
-
 export function isSectionPage(page: WorkspacePage): boolean {
   return !Array.isArray(page.blocks) && page.blocks?.meta?.is_section === true;
 }
@@ -127,25 +121,11 @@ export function getAncestorChain(
   return chain;
 }
 
-export function isSectionPublic(page: WorkspacePage): boolean {
-  if (Array.isArray(page.blocks)) return true;
-  return page.blocks?.meta?.is_public !== false;
-}
-
 export function isLegacyMainSection(page: WorkspacePage): boolean {
   return (
     isSectionPage(page) &&
     page.title.trim().toLowerCase() === "materi utama"
   );
-}
-
-export function getFolderSectionId(page: WorkspacePage): string | undefined {
-  if (Array.isArray(page.blocks)) return undefined;
-  const id = page.blocks?.meta?.section_id;
-  if (typeof id !== "string") return undefined;
-  const trimmed = id.trim();
-  if (!trimmed || trimmed === "__default_section__") return undefined;
-  return trimmed;
 }
 
 export function getFolderContentSections(
@@ -170,43 +150,6 @@ export function getItemGroupSectionId(page: WorkspacePage): string | undefined {
   if (typeof id !== "string") return undefined;
   const trimmed = id.trim();
   return trimmed || undefined;
-}
-
-export function resolveFolderSectionId(
-  folder: WorkspacePage,
-  categories: Array<{ id: string; title: string }>
-): string | null {
-  if (categories.length === 0) return null;
-  const validIds = new Set(categories.map((c) => c.id));
-  const explicit = getFolderSectionId(folder);
-  if (explicit && validIds.has(explicit)) {
-    return explicit;
-  }
-
-  const titleLower = folder.title.toLowerCase();
-  const findByKeyword = (kw: string) =>
-    categories.find((c) => c.title.toLowerCase().includes(kw))?.id;
-
-  if (/\b(?:linux|ubuntu|debian|centos|bash|shell)\b/.test(titleLower)) {
-    const id = findByKeyword("linux");
-    if (id) return id;
-  }
-  if (/\b(?:mikrotik|routeros|winbox)\b/.test(titleLower)) {
-    const id = findByKeyword("mikrotik");
-    if (id) return id;
-  }
-  if (/\b(?:cisco|ccna|ios|packet\s*tracer)\b/.test(titleLower)) {
-    const id = findByKeyword("cisco");
-    if (id) return id;
-  }
-
-  const directMatch = categories.find((c) => {
-    const t = c.title.trim().toLowerCase();
-    return t.length >= 3 && titleLower.includes(t);
-  });
-  if (directMatch) return directMatch.id;
-
-  return categories[0]!.id;
 }
 
 export function mergePageDocMeta(
