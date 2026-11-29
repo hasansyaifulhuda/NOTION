@@ -13,7 +13,94 @@ interface InlineTextProps {
 }
 
 const TOKEN_REGEX =
-  /(\[color:(#[0-9a-fA-F]{3,8})\]([\s\S]*?)\[\/color\]|\[([^\]]+)\]\(([^)\s]+)\)|\[\[([^\[\]]+)\]\]|`([^`]+)`|<sup>([^<>]+)<\/sup>|\$([A-Za-z0-9()]+)\^(?:\{([^}]+)\}|([+-]?[A-Za-z0-9]+))\$|\^([^^\s][^$\n^]*?)\^|\^(?:\{([^}]+)\}|([+-]?[0-9]+|[a-zA-Z]))|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*)/g;
+  /(\[color:(#[0-9a-fA-F]{3,8})\]([\s\S]*?)\[\/color\]|\[([^\]]+)\]\(([^)\s]+)\)|\[\[([^\[\]]+)\]\]|`([^`]+)`|<sup>([^<>]+)<\/sup>|\$\$([^$\n]+?)\$\$|\$([^$\n]+?)\$|\^([^^\s][^$\n^]*?)\^|\^(?:\{([^}]+)\}|([+-]?[0-9]+|[a-zA-Z]))|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*)/g;
+
+const MATH_SIGNAL_REGEX = /[=+\-*/^×÷≤≥≠≈±<>_\\()]/;
+
+export function isInlineMathCandidate(rawInner: string): boolean {
+  const trimmed = rawInner.trim();
+  if (!trimmed) return false;
+  if (MATH_SIGNAL_REGEX.test(trimmed)) return true;
+  // Allow single tight math tokens like $x$, $N$, or $255$, while ignoring prose like "$10 sampai $20".
+  return rawInner === trimmed && !/\s/.test(trimmed) && /^[A-Za-z0-9.,:/]+$/.test(trimmed);
+}
+
+function formatMathLatexOperators(expr: string): string {
+  return expr
+    .replace(/\\text\{([^{}]+)\}/g, "$1")
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1/$2")
+    .replace(/\\times\b/g, "×")
+    .replace(/\\cdot\b/g, "·")
+    .replace(/\\div\b/g, "÷")
+    .replace(/\\pm\b/g, "±")
+    .replace(/\\leq?\b/g, "≤")
+    .replace(/\\geq?\b/g, "≥")
+    .replace(/\\neq?\b/g, "≠")
+    .replace(/\\approx\b/g, "≈")
+    .replace(/\\(?:rightarrow|to)\b/g, "→")
+    .replace(/\\leftarrow\b/g, "←")
+    .replace(/\\infty\b/g, "∞");
+}
+
+function renderMathExpression(rawInner: string, keyPrefix: string): ReactNode[] {
+  const normalized = formatMathLatexOperators(rawInner.trim());
+  const parts: ReactNode[] = [];
+  const scriptRegex = /\^(?:\{([^}]+)\}|([+-]?[A-Za-z0-9]+))|_(?:\{([^}]+)\}|([A-Za-z0-9]+))/g;
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = scriptRegex.exec(normalized)) !== null) {
+    if (m.index > lastIdx) {
+      parts.push(normalized.slice(lastIdx, m.index));
+    }
+    const supVal = m[1] ?? m[2];
+    const subVal = m[3] ?? m[4];
+    if (supVal !== undefined) {
+      parts.push(
+        <sup key={`${keyPrefix}-sup-${m.index}`} className="shanz-sup">
+          {supVal}
+        </sup>
+      );
+    } else if (subVal !== undefined) {
+      parts.push(
+        <sub key={`${keyPrefix}-sub-${m.index}`} className="shanz-sub">
+          {subVal}
+        </sub>
+      );
+    }
+    lastIdx = m.index + m[0].length;
+  }
+
+  if (lastIdx < normalized.length) {
+    parts.push(normalized.slice(lastIdx));
+  }
+  return parts;
+}
+
+export function normalizePastedInlineMath(input: string): string {
+  if (!input.includes("$")) return input;
+  // Preserve fenced code blocks and inline code spans untouched.
+  const codeAwareRegex = /(```[\s\S]*?```|`[^`\n]+`)/g;
+  return input
+    .split(codeAwareRegex)
+    .map((segment) => {
+      if (segment.startsWith("`")) return segment;
+      return segment.replace(
+        /\$\$([^$\n]+?)\$\$|\$([^$\n]+?)\$/g,
+        (full, blockMath: string | undefined, inlineMath: string | undefined) => {
+          const inner = blockMath ?? inlineMath ?? "";
+          if (!isInlineMathCandidate(inner)) return full;
+          const formatted = formatMathLatexOperators(inner.trim());
+          return formatted.replace(
+            /\^(?:\{([^}]+)\}|([+-]?[A-Za-z0-9]+))/g,
+            (_, braceExp: string | undefined, shortExp: string | undefined) =>
+              `<sup>${braceExp ?? shortExp ?? ""}</sup>`
+          );
+        }
+      );
+    })
+    .join("");
+}
 
 function renderTokens(
   input: string,
@@ -44,9 +131,8 @@ function renderTokens(
       wikiRaw,
       codeInner,
       supTagInner,
-      latexBase,
-      latexBraceExp,
-      latexShortExp,
+      blockMathInner,
+      inlineMathInner,
       caretWrapInner,
       caretBraceExp,
       caretShortExp,
@@ -146,14 +232,17 @@ function renderTokens(
           {renderTokens(supTagInner, allPages, onSelectPageById, depth + 1)}
         </sup>
       );
-    } else if (latexBase !== undefined && (latexBraceExp !== undefined || latexShortExp !== undefined)) {
-      const exp = latexBraceExp ?? latexShortExp ?? "";
-      nodes.push(
-        <span key={key}>
-          {latexBase}
-          <sup className="shanz-sup">{exp}</sup>
-        </span>
-      );
+    } else if (blockMathInner !== undefined || inlineMathInner !== undefined) {
+      const rawMath = blockMathInner ?? inlineMathInner ?? "";
+      if (isInlineMathCandidate(rawMath)) {
+        nodes.push(
+          <span key={key} className="shanz-math">
+            {renderMathExpression(rawMath, key)}
+          </span>
+        );
+      } else {
+        nodes.push(full);
+      }
     } else if (caretWrapInner !== undefined) {
       nodes.push(
         <sup key={key} className="shanz-sup">

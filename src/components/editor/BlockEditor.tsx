@@ -53,7 +53,11 @@ import {
 import { DriveFolderPickerModal } from "@/components/editor/DriveFolderPickerModal";
 import { HeadingMinibar, type TocHeading } from "@/components/editor/HeadingMinibar";
 import { ImageBlockView } from "@/components/editor/ImageBlockView";
-import { InlineText, toggleSuperscriptSelection } from "@/components/editor/InlineText";
+import {
+  InlineText,
+  normalizePastedInlineMath,
+  toggleSuperscriptSelection,
+} from "@/components/editor/InlineText";
 import {
   AsciiSymbolBlockView,
   MermaidBlockView,
@@ -239,6 +243,24 @@ function AutoGrowTextarea({
       placeholder={placeholder}
       aria-label={ariaLabel}
       onChange={(e) => onChange(e.target.value)}
+      onPaste={(e) => {
+        if (e.clipboardData?.files && e.clipboardData.files.length > 0) return;
+        const pasted = e.clipboardData?.getData("text/plain");
+        if (!pasted) return;
+        const normalized = normalizePastedInlineMath(pasted);
+        if (normalized === pasted) return;
+        e.preventDefault();
+        const el = e.currentTarget;
+        const start = el.selectionStart;
+        const end = el.selectionEnd;
+        const nextVal = `${value.slice(0, start)}${normalized}${value.slice(end)}`;
+        onChange(nextVal);
+        const caret = start + normalized.length;
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(caret, caret);
+        });
+      }}
       onKeyDown={onKeyDown}
       onSelect={(e) => onSelect(e.currentTarget)}
       onMouseUp={(e) => onSelect(e.currentTarget)}

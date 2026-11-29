@@ -2,12 +2,16 @@
 
 import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import {
+  Extension,
   Mark,
   markInputRule,
   mergeAttributes,
   Node,
   wrappingInputRule,
 } from "@tiptap/core";
+import { Plugin } from "@tiptap/pm/state";
+import { Fragment, Slice, type Node as PmNode } from "@tiptap/pm/model";
+import { normalizePastedInlineMath } from "@/components/editor/InlineText";
 import CodeBlock from "@tiptap/extension-code-block";
 import HorizontalRule from "@tiptap/extension-horizontal-rule";
 import Image from "@tiptap/extension-image";
@@ -967,6 +971,79 @@ export const SuperscriptMark = Mark.create({
       markInputRule({
         find: /\^([+-]?[0-9a-zA-Z]+)\^$/,
         type: this.type,
+      }),
+    ];
+  },
+});
+
+// Converts pasted inline math ($ ... $) and Markdown (**bold**, `code`, <sup>) into native Tiptap marks.
+export const InlineMathAndMarkdownPaste = Extension.create({
+  name: "inlineMathAndMarkdownPaste",
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          handlePaste(view, event) {
+            if (event.clipboardData?.files && event.clipboardData.files.length > 0) {
+              return false;
+            }
+            const plain = event.clipboardData?.getData("text/plain");
+            if (!plain) return false;
+
+            const mathConverted = normalizePastedInlineMath(plain);
+            const hasRichTokens =
+              mathConverted !== plain ||
+              /\*\*[^*\n]+\*\*|`[^`\n]+`|<sup>[^<>]+<\/sup>/.test(mathConverted);
+            if (!hasRichTokens) return false;
+
+            const { schema } = view.state;
+            const boldMark = schema.marks.bold;
+            const codeMark = schema.marks.code;
+            const supMark = schema.marks.superscript;
+            const tokenRe =
+              /(`[^`\n]+`|\*\*[^*\n]+\*\*|<sup>[^<>]+<\/sup>)/g;
+
+            const lines = mathConverted.split(/\r?\n/);
+            const nodes: PmNode[] = [];
+
+            lines.forEach((line, lineIdx) => {
+              if (lineIdx > 0 && schema.nodes.hardBreak) {
+                nodes.push(schema.nodes.hardBreak.create());
+              }
+              let lastIdx = 0;
+              let m: RegExpExecArray | null;
+              const re = new RegExp(tokenRe.source, "g");
+              while ((m = re.exec(line)) !== null) {
+                if (m.index > lastIdx) {
+                  nodes.push(schema.text(line.slice(lastIdx, m.index)));
+                }
+                const tok = m[0];
+                if (tok.startsWith("`") && tok.endsWith("`") && codeMark) {
+                  const inner = tok.slice(1, -1);
+                  if (inner) nodes.push(schema.text(inner, [codeMark.create()]));
+                } else if (tok.startsWith("**") && tok.endsWith("**") && boldMark) {
+                  const inner = tok.slice(2, -2);
+                  if (inner) nodes.push(schema.text(inner, [boldMark.create()]));
+                } else if (tok.startsWith("<sup>") && tok.endsWith("</sup>") && supMark) {
+                  const inner = tok.slice(5, -6);
+                  if (inner) nodes.push(schema.text(inner, [supMark.create()]));
+                } else {
+                  nodes.push(schema.text(tok));
+                }
+                lastIdx = m.index + tok.length;
+              }
+              if (lastIdx < line.length) {
+                nodes.push(schema.text(line.slice(lastIdx)));
+              }
+            });
+
+            if (nodes.length === 0) return false;
+            const slice = new Slice(Fragment.fromArray(nodes), 0, 0);
+            view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+            return true;
+          },
+        },
       }),
     ];
   },

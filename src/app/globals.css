@@ -227,6 +227,22 @@
   font-weight: 500;
 }
 
+.shanz-sub,
+.shanz-prose sub {
+  font-size: 0.72em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+  bottom: -0.22em;
+  font-weight: 500;
+}
+
+.shanz-math {
+  font-family: var(--font-serif), Georgia, "Cambria Math", serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
 [data-theme="dark"] .shanz-inline-code,
 [data-theme="dark"] .shanz-prose :not(pre) > code {
   background-color: rgba(255, 255, 255, 0.08);
