@@ -161,7 +161,21 @@ function sanitizeNode(node: unknown): Record<string, unknown> | null {
   return out;
 }
 
-function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
+export function sanitizeSvgMarkup(rawSvg: string): string {
+  if (!rawSvg || typeof rawSvg !== "string") return "";
+  return rawSvg
+    .replace(/<script\b[\s\S]*?<\/script>/gi, "")
+    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, "")
+    .replace(/<(?:iframe|object|embed|applet|meta|link)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|meta|link)>/gi, "")
+    .replace(/<(?:iframe|object|embed|applet|meta|link)\b[^>]*\/?>/gi, "")
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(
+      /\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi,
+      ""
+    );
+}
+
+export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const b = raw as Record<string, unknown>;
   if (typeof b.id !== "string" || typeof b.type !== "string") return null;
@@ -249,8 +263,58 @@ function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
     const rawPos = typeof block.objectPosition === "string" ? block.objectPosition.trim() : "";
     block.objectPosition = /^\d{1,3}%\s+\d{1,3}%$/.test(rawPos) ? rawPos : "50% 50%";
   }
-  if (block.type === "codeBlock" || block.type === "multiPlatformConfig") {
+  if (block.type === "codeBlock") {
+    block.language = typeof block.language === "string" ? block.language : "";
+    block.code = typeof block.code === "string" ? block.code : "";
     block.wrap = Boolean(block.wrap);
+  }
+  if (block.type === "multiPlatformConfig") {
+    block.wrap = Boolean(block.wrap);
+  }
+  if (block.type === "callout") {
+    const validIcon =
+      block.icon === "info" ||
+      block.icon === "lightbulb" ||
+      block.icon === "alert" ||
+      block.icon === "check"
+        ? block.icon
+        : "info";
+    block.icon = validIcon;
+    block.calloutTheme =
+      block.calloutTheme === "info" ||
+      block.calloutTheme === "tips" ||
+      block.calloutTheme === "warning" ||
+      block.calloutTheme === "important"
+        ? block.calloutTheme
+        : validIcon === "alert"
+          ? "warning"
+          : validIcon === "check" || validIcon === "lightbulb"
+            ? "tips"
+            : "info";
+    block.text = typeof block.text === "string" ? block.text : "";
+  }
+  if (block.type === "toggle") {
+    block.summary = typeof block.summary === "string" ? block.summary : "";
+    block.text = typeof block.text === "string" ? block.text : "";
+    block.open = block.open !== false;
+  }
+  if (block.type === "todo") {
+    block.items = Array.isArray(block.items)
+      ? block.items
+          .filter((item) => item && typeof item === "object")
+          .map((item) => {
+            const rec = item as unknown as Record<string, unknown>;
+            return {
+              id: typeof rec.id === "string" && rec.id ? rec.id : crypto.randomUUID(),
+              text: typeof rec.text === "string" ? rec.text : "",
+              checked: Boolean(rec.checked),
+            };
+          })
+      : [];
+  }
+  if (block.type === "labStep") {
+    block.title = typeof block.title === "string" ? block.title : "";
+    block.text = typeof block.text === "string" ? block.text : "";
   }
   if (block.type === "driveAttachment") {
     const safeUrl = typeof block.url === "string" ? sanitizeSafeUrl(block.url) : null;
@@ -267,6 +331,18 @@ function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       block.align === "left" || block.align === "right" ? block.align : "center";
   }
   if (block.type === "table") {
+    if (Array.isArray(block.rows)) {
+      block.rows = block.rows
+        .filter((r) => Array.isArray(r))
+        .map((r) => r.map((cell) => (typeof cell === "string" ? cell : String(cell ?? ""))));
+    } else {
+      block.rows = [["Kolom 1", "Kolom 2"], ["", ""]];
+    }
+    if (Array.isArray(block.colWidths)) {
+      block.colWidths = block.colWidths.map((w) =>
+        typeof w === "number" && Number.isFinite(w) && w > 0 ? Math.round(w) : 160
+      );
+    }
     block.customHeight =
       typeof block.customHeight === "number" &&
       Number.isFinite(block.customHeight) &&
@@ -286,6 +362,16 @@ function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
         : "default";
   }
   if (block.type === "ipTable") {
+    if (Array.isArray(block.rows)) {
+      block.rows = block.rows
+        .filter((r) => Array.isArray(r))
+        .map((r) => r.map((cell) => (typeof cell === "string" ? cell : String(cell ?? ""))));
+    }
+    if (Array.isArray(block.colWidths)) {
+      block.colWidths = block.colWidths.map((w) =>
+        typeof w === "number" && Number.isFinite(w) && w > 0 ? Math.round(w) : 140
+      );
+    }
     block.ipTableMode =
       block.ipTableMode === "ipv6" || block.ipTableMode === "dual"
         ? block.ipTableMode

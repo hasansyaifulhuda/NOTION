@@ -59,6 +59,10 @@ const forbiddenSecrets = [
 for (const filePath of collectFiles(path.join(root, "src"), [".ts", ".tsx", ".css"])) {
   const text = fs.readFileSync(filePath, "utf8");
   assert.ok(!text.includes("—"), `Em dash found in ${path.relative(root, filePath)}`);
+  assert.ok(
+    !/\bconsole\.(?:log|debug|info)\s*\(/.test(text),
+    `Development console log found in ${path.relative(root, filePath)}`
+  );
   for (const secretName of forbiddenSecrets) {
     assert.ok(
       !text.includes(secretName),

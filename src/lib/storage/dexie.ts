@@ -51,9 +51,58 @@ export function createDefaultPageMark(pageId: string): PageMark {
     sticky_note: "",
     local_highlights: [],
     font_family: "sans",
+    font_size: "md",
     full_width: false,
     small_text: false,
     updated_at: new Date().toISOString(),
+  };
+}
+
+function normalizePageMark(raw: Partial<PageMark> & { page_id: string }): PageMark {
+  const base = createDefaultPageMark(raw.page_id);
+  return {
+    ...base,
+    ...raw,
+    page_id: raw.page_id,
+    is_pinned: Boolean(raw.is_pinned),
+    is_locked: Boolean(raw.is_locked),
+    read_status:
+      raw.read_status === "reading" || raw.read_status === "done"
+        ? raw.read_status
+        : "none",
+    sticky_note: typeof raw.sticky_note === "string" ? raw.sticky_note : "",
+    local_highlights: Array.isArray(raw.local_highlights)
+      ? raw.local_highlights
+      : [],
+    font_family:
+      raw.font_family === "serif" || raw.font_family === "mono"
+        ? raw.font_family
+        : "sans",
+    font_size:
+      raw.font_size === "sm" || raw.font_size === "lg"
+        ? raw.font_size
+        : raw.small_text
+          ? "sm"
+          : "md",
+    full_width: Boolean(raw.full_width),
+    small_text: Boolean(raw.small_text),
+    updated_at:
+      typeof raw.updated_at === "string" && raw.updated_at
+        ? raw.updated_at
+        : base.updated_at,
+  };
+}
+
+function normalizeCachedPage(page: WorkspacePage): WorkspacePage {
+  return {
+    ...page,
+    content_md: typeof page.content_md === "string" ? page.content_md : "",
+    position:
+      typeof page.position === "number" && Number.isFinite(page.position)
+        ? page.position
+        : 0,
+    is_published: Boolean(page.is_published),
+    deleted_at: typeof page.deleted_at === "string" ? page.deleted_at : null,
   };
 }
 
@@ -64,7 +113,9 @@ export async function getCachedPages(
   if (!db) return [];
 
   try {
-    const all = await db.pages.orderBy("position").toArray();
+    const all = (await db.pages.orderBy("position").toArray()).map(
+      normalizeCachedPage
+    );
     return includeDrafts
       ? all
       : all.filter((page) => page.is_published && !page.deleted_at);
@@ -235,7 +286,9 @@ export async function getAllPageMarks(): Promise<Record<string, PageMark>> {
     const rows = await db.page_marks.toArray();
     const map: Record<string, PageMark> = {};
     for (const row of rows) {
-      map[row.page_id] = row;
+      if (row && typeof row.page_id === "string" && row.page_id) {
+        map[row.page_id] = normalizePageMark(row);
+      }
     }
     return map;
   } catch {
@@ -254,12 +307,15 @@ export async function upsertPageMark(
   } catch {
     existing = undefined;
   }
-  const next: PageMark = {
-    ...(existing ?? createDefaultPageMark(pageId)),
+  const base = existing
+    ? normalizePageMark(existing)
+    : createDefaultPageMark(pageId);
+  const next: PageMark = normalizePageMark({
+    ...base,
     ...patch,
     page_id: pageId,
     updated_at: new Date().toISOString(),
-  };
+  });
 
   if (db) {
     try {

@@ -1,5 +1,7 @@
+import { sanitizeEditorBlock } from "@/lib/sanitize";
 import type {
   AccessRole,
+  ContentBlock,
   EditorBlock,
   EditorBlockType,
   FolderContentSection,
@@ -755,22 +757,74 @@ function migrateTiptapNodes(nodes: Array<Record<string, unknown>>): EditorBlock[
   return result;
 }
 
+function migrateLegacyContentBlocks(items: ContentBlock[]): EditorBlock[] {
+  const result: EditorBlock[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const raw = items[i];
+    if (!raw || typeof raw !== "object") continue;
+    const id = typeof raw.id === "string" && raw.id ? raw.id : `legacy-${i}`;
+    const text = typeof raw.text === "string" ? raw.text : "";
+    if (raw.type === "heading") {
+      const hType: EditorBlockType =
+        raw.level === 2 ? "heading2" : raw.level === 3 ? "heading3" : "heading1";
+      result.push({ id, type: hType, text });
+    } else if (raw.type === "quote") {
+      result.push({ id, type: "quote", text });
+    } else if (raw.type === "code") {
+      result.push({ id, type: "codeBlock", language: "", code: text, wrap: false });
+    } else if (raw.type === "todo") {
+      result.push({
+        id,
+        type: "todo",
+        items: [{ id: `${id}-item`, text, checked: Boolean(raw.checked) }],
+      });
+    } else if (raw.type === "image" && typeof raw.mediaUrl === "string" && raw.mediaUrl) {
+      const sanitized = sanitizeEditorBlock({
+        id,
+        type: "image",
+        fileId: extractDriveFileId(raw.mediaUrl),
+        src: raw.mediaUrl,
+        alt: text || "Gambar",
+        width: "100%",
+        align: "center",
+      });
+      if (sanitized) result.push(sanitized);
+    } else {
+      result.push({ id, type: "paragraph", text });
+    }
+  }
+  return result;
+}
+
 export function parseBlocksFromPage(page: WorkspacePage): EditorBlock[] {
   const raw = page.blocks;
   if (raw && !Array.isArray(raw) && raw.type === "doc") {
     if (Array.isArray(raw.blocks)) {
-      return raw.blocks;
+      return raw.blocks
+        .map((block) => sanitizeEditorBlock(block))
+        .filter((block): block is EditorBlock => block !== null);
     }
     if (Array.isArray(raw.content) && raw.content.length > 0) {
-      return migrateTiptapNodes(raw.content);
+      return migrateTiptapNodes(raw.content)
+        .map((block) => sanitizeEditorBlock(block))
+        .filter((block): block is EditorBlock => block !== null);
     }
   }
 
-  if (page.content_md.trim()) {
-    return page.content_md
+  if (Array.isArray(raw) && raw.length > 0) {
+    return migrateLegacyContentBlocks(raw);
+  }
+
+  const safeContentMd = typeof page.content_md === "string" ? page.content_md : "";
+  if (safeContentMd.trim()) {
+    return safeContentMd
       .split(/\n{2,}/)
       .filter((p) => p.trim().length > 0)
-      .map((text) => ({ id: crypto.randomUUID(), type: "paragraph", text }));
+      .map((text, idx) => ({
+        id: `${page.id}-p-${idx}`,
+        type: "paragraph",
+        text,
+      }));
   }
 
   return [];

@@ -315,7 +315,11 @@ export async function fetchRemotePageContent(
       }
 
       if (!data) return null;
-      return data as Pick<WorkspacePage, "id" | "content_md" | "blocks" | "updated_at">;
+      const row = data as Pick<WorkspacePage, "id" | "content_md" | "blocks" | "updated_at">;
+      return {
+        ...row,
+        content_md: typeof row.content_md === "string" ? row.content_md : "",
+      };
     } finally {
       req.cleanup();
     }

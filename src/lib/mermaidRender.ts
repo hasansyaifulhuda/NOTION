@@ -1,3 +1,5 @@
+import { sanitizeSvgMarkup } from "@/lib/sanitize";
+
 /**
  * Renders a Mermaid diagram to SVG using native SVG <text> labels (htmlLabels: false),
  * linear connectors, and theme-aware high-contrast variables so node/diamond/edge labels
@@ -67,5 +69,5 @@ export async function renderMermaidSvg(
   });
 
   const { svg } = await mermaid.render(renderId, source);
-  return svg;
+  return sanitizeSvgMarkup(svg);
 }
