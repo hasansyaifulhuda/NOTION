@@ -50,7 +50,7 @@ import {
 import { DriveFolderPickerModal } from "@/components/editor/DriveFolderPickerModal";
 import { HeadingMinibar, type TocHeading } from "@/components/editor/HeadingMinibar";
 import { ImageBlockView } from "@/components/editor/ImageBlockView";
-import { InlineText } from "@/components/editor/InlineText";
+import { InlineText, toggleSuperscriptSelection } from "@/components/editor/InlineText";
 import {
   AsciiSymbolBlockView,
   MermaidBlockView,
@@ -905,6 +905,23 @@ export function BlockEditor({
     }));
   }
 
+  function applySelectionSuperscript() {
+    const target = blocks.find((b) => b.id === selectionToolbar.blockId);
+    if (!target) return;
+    const text = target.text ?? "";
+    const { start, end } = selectionToolbar;
+    if (start === end) return;
+    const result = toggleSuperscriptSelection(text, start, end);
+    updateBlock(target.id, { text: result.text });
+    setSelectionToolbar((prev) => ({
+      ...prev,
+      open: false,
+      colorMenuOpen: false,
+      linkInputOpen: false,
+      linkUrl: "",
+    }));
+  }
+
   function applySelectionLink() {
     const safeHref = normalizeAndSanitizeUrl(selectionToolbar.linkUrl);
     if (!safeHref) {
@@ -1293,6 +1310,21 @@ export function BlockEditor({
                                 );
                                 return;
                               }
+                            }
+                            if ((e.metaKey || e.ctrlKey) && e.key === ".") {
+                              e.preventDefault();
+                              const el = e.currentTarget;
+                              const result = toggleSuperscriptSelection(
+                                block.text ?? "",
+                                el.selectionStart,
+                                el.selectionEnd
+                              );
+                              updateBlock(block.id, { text: result.text });
+                              requestAnimationFrame(() => {
+                                el.focus();
+                                el.setSelectionRange(result.caretStart, result.caretEnd);
+                              });
+                              return;
                             }
                             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                               e.preventDefault();
@@ -1779,6 +1811,20 @@ export function BlockEditor({
             className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <Code className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applySelectionSuperscript();
+            }}
+            aria-label="Pangkat (Superscript)"
+            title="Pangkat / Superscript (Ctrl+.)"
+            className="flex h-8 w-8 items-center justify-center rounded-[5px] text-xs font-semibold leading-none text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <span>
+              X<sup className="ml-[1px] text-[9px]">2</sup>
+            </span>
           </button>
 
           <div className="relative">

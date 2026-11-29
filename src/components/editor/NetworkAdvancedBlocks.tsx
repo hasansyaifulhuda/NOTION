@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Copy,
   GitCompareArrows,
+  Minus,
   Plus,
   RotateCcw,
   TableProperties,
@@ -20,11 +21,16 @@ import type {
   DiffComparisonData,
   EditorBlock,
   IpTableMode,
+  TableScale,
   WorkspacePage,
 } from "@/types/workspace";
 import { HighlightedCodeSurface } from "@/components/editor/CodeBlockView";
 import { InlineText } from "@/components/editor/InlineText";
-import { AutoGrowCellTextarea } from "@/components/editor/SpecialBlocks";
+import {
+  AutoGrowCellTextarea,
+  resolveTableScale,
+  TABLE_SCALE_OPTIONS,
+} from "@/components/editor/SpecialBlocks";
 
 /* ============================================================================
  * 1. Dynamic IP Allocation Table Block (IPv4 / IPv6 / Dual-Stack)
@@ -92,16 +98,45 @@ export function IpTableBlockView({
     return safe.map((w) => (w / sum) * 100);
   })();
 
+  const [activeCell, setActiveCell] = useState<{ r: number; c: number } | null>(null);
   const [livePercents, setLivePercents] = useState<number[] | null>(null);
   const [liveHeight, setLiveHeight] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const colPercents = livePercents ?? basePercents;
+  const scaleConfig = resolveTableScale(block.tableScale);
+  const scaleIdx = TABLE_SCALE_OPTIONS.findIndex((o) => o.value === scaleConfig.value);
   const persistedHeight =
     typeof block.customHeight === "number" && Number.isFinite(block.customHeight)
       ? Math.max(100, Math.min(1600, Math.round(block.customHeight)))
       : null;
   const activeHeight = liveHeight ?? persistedHeight;
+
+  useEffect(() => {
+    if (!activeCell) return;
+    function onOutsideMouseDown(event: MouseEvent) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setActiveCell(null);
+      }
+    }
+    window.addEventListener("mousedown", onOutsideMouseDown);
+    return () => window.removeEventListener("mousedown", onOutsideMouseDown);
+  }, [activeCell]);
+
+  function stepTableScale(direction: "smaller" | "larger") {
+    const nextIdx =
+      direction === "smaller"
+        ? Math.min(TABLE_SCALE_OPTIONS.length - 1, scaleIdx + 1)
+        : Math.max(0, scaleIdx - 1);
+    const nextScale = TABLE_SCALE_OPTIONS[nextIdx]?.value ?? 100;
+    if (nextScale !== scaleConfig.value) {
+      onChange({ tableScale: nextScale });
+    }
+  }
 
   function switchMode(nextMode: IpTableMode) {
     const nextHeader = [...IP_TABLE_HEADERS[nextMode]];
@@ -255,7 +290,10 @@ export function IpTableBlockView({
   }
 
   return (
-    <div className="my-2 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+    <div
+      ref={containerRef}
+      className="my-2 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
@@ -307,6 +345,49 @@ export function IpTableBlockView({
                 <Plus className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                 <span>Baris</span>
               </button>
+              <div
+                className="inline-flex h-7 items-center gap-0.5 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-0.5"
+                aria-label="Skala ukuran tabel alokasi IP"
+              >
+                <button
+                  type="button"
+                  disabled={scaleIdx >= TABLE_SCALE_OPTIONS.length - 1}
+                  onClick={() => stepTableScale("smaller")}
+                  aria-label="Perkecil tabel"
+                  title="Perkecil keseluruhan tabel"
+                  className="flex h-5 w-5 items-center justify-center rounded-[4px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                >
+                  <Minus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                </button>
+                <select
+                  aria-label="Pilih skala ukuran tabel alokasi IP"
+                  value={scaleConfig.value}
+                  onChange={(e) =>
+                    onChange({ tableScale: Number(e.target.value) as TableScale })
+                  }
+                  className="h-5 rounded-[4px] bg-transparent px-1 text-[11px] font-medium text-[var(--text-primary)] focus:outline-none"
+                >
+                  {TABLE_SCALE_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={scaleIdx <= 0}
+                  onClick={() => stepTableScale("larger")}
+                  aria-label="Perbesar tabel"
+                  title="Perbesar keseluruhan tabel"
+                  className="flex h-5 w-5 items-center justify-center rounded-[4px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                >
+                  <Plus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
               {persistedHeight !== null && (
                 <button
                   type="button"
@@ -341,9 +422,7 @@ export function IpTableBlockView({
       <div className="w-full max-w-full overflow-x-auto overflow-y-visible">
         <table
           ref={tableRef}
-          className={`w-full table-fixed border-collapse text-left text-xs sm:text-sm ${
-            colCount >= 5 ? "max-[479px]:min-w-[460px]" : ""
-          }`}
+          className={`w-full table-fixed border-collapse text-left ${scaleConfig.tableTextClass} ${scaleConfig.narrowMinWidthClass(colCount)}`}
           style={activeHeight !== null ? { height: `${activeHeight}px` } : undefined}
         >
           <colgroup>
@@ -359,47 +438,71 @@ export function IpTableBlockView({
           </colgroup>
           <thead>
             <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/75">
-              {rows[0]!.map((headerCell, cIdx) => (
-                <th
-                  key={cIdx}
-                  className="group/th relative border-r border-[var(--border-subtle)] px-2 py-2 align-top font-semibold text-[var(--text-primary)] whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0"
-                >
-                  <div className="flex items-start gap-1">
-                    {isAdmin ? (
-                      <AutoGrowCellTextarea
-                        value={headerCell}
-                        onChange={(val) => updateCell(0, cIdx, val)}
-                        ariaLabel={`Header kolom ${cIdx + 1}`}
-                        className="min-w-0 flex-1 text-xs font-semibold text-[var(--text-primary)]"
+              {rows[0]!.map((headerCell, cIdx) => {
+                const isHeaderEditing =
+                  isAdmin && activeCell?.r === 0 && activeCell?.c === cIdx;
+                return (
+                  <th
+                    key={cIdx}
+                    onClick={() => isAdmin && setActiveCell({ r: 0, c: cIdx })}
+                    className={`group/th relative border-r border-[var(--border-subtle)] ${scaleConfig.cellPadClass} align-top font-semibold text-[var(--text-primary)] whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0 ${
+                      isHeaderEditing
+                        ? "ring-1 ring-inset ring-[var(--accent)]"
+                        : isAdmin
+                          ? "cursor-text"
+                          : ""
+                    }`}
+                  >
+                    <div className="flex items-start gap-1">
+                      {isHeaderEditing ? (
+                        <AutoGrowCellTextarea
+                          autoFocus
+                          value={headerCell}
+                          onChange={(val) => updateCell(0, cIdx, val)}
+                          onEscape={() => setActiveCell(null)}
+                          ariaLabel={`Header kolom ${cIdx + 1}`}
+                          className="min-w-0 flex-1 text-[inherit] font-semibold text-[var(--text-primary)]"
+                        />
+                      ) : (
+                        <span className="min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
+                          {headerCell ? (
+                            <InlineText
+                              text={headerCell}
+                              allPages={allPages}
+                              onSelectPageById={onSelectPageById}
+                            />
+                          ) : (
+                            "\u00A0"
+                          )}
+                        </span>
+                      )}
+                      {isAdmin && colCount > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteColumn(cIdx);
+                          }}
+                          aria-label={`Hapus kolom ${headerCell || cIdx + 1}`}
+                          title="Hapus kolom"
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] group-hover/th:opacity-100 focus-visible:opacity-100"
+                        >
+                          <X className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                    {isAdmin && cIdx < colCount - 1 && (
+                      <span
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={`Ubah proporsi lebar kolom ${cIdx + 1}`}
+                        onPointerDown={(e) => startColResize(cIdx, e)}
+                        className="column-resize-handle touch-none opacity-0 transition-opacity hover:opacity-100"
                       />
-                    ) : (
-                      <span className="whitespace-normal break-words [overflow-wrap:anywhere] text-xs leading-snug">
-                        {headerCell}
-                      </span>
                     )}
-                    {isAdmin && colCount > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => deleteColumn(cIdx)}
-                        aria-label={`Hapus kolom ${headerCell || cIdx + 1}`}
-                        title="Hapus kolom"
-                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] group-hover/th:opacity-100 focus-visible:opacity-100"
-                      >
-                        <X className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                  {isAdmin && cIdx < colCount - 1 && (
-                    <span
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={`Ubah proporsi lebar kolom ${cIdx + 1}`}
-                      onPointerDown={(e) => startColResize(cIdx, e)}
-                      className="column-resize-handle touch-none opacity-0 transition-opacity hover:opacity-100"
-                    />
-                  )}
-                </th>
-              ))}
+                  </th>
+                );
+              })}
               {isAdmin && <th aria-label="Aksi baris" className="px-1" />}
             </tr>
           </thead>
@@ -410,31 +513,46 @@ export function IpTableBlockView({
                 <tr key={rIdx} className="group/row hover:bg-[var(--bg-hover)]/40">
                   {row.map((cell, cIdx) => {
                     const isIpCol = cIdx >= 2 && cIdx <= 4;
+                    const isCellEditing =
+                      isAdmin && activeCell?.r === rIdx && activeCell?.c === cIdx;
                     return (
                       <td
                         key={cIdx}
-                        className="border-r border-[var(--border-subtle)] px-2 py-2 align-top whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0"
+                        onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
+                        className={`border-r border-[var(--border-subtle)] ${scaleConfig.cellPadClass} align-top whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0 ${
+                          isCellEditing
+                            ? "ring-1 ring-inset ring-[var(--accent)]"
+                            : isAdmin
+                              ? "cursor-text"
+                              : ""
+                        }`}
                       >
-                        {isAdmin ? (
+                        {isCellEditing ? (
                           <AutoGrowCellTextarea
+                            autoFocus
                             value={cell}
                             onChange={(val) => updateCell(rIdx, cIdx, val)}
+                            onEscape={() => setActiveCell(null)}
                             ariaLabel={`Baris ${rIdx} kolom ${cIdx + 1}`}
-                            className={`text-xs text-[var(--text-primary)] ${
+                            className={`text-[inherit] text-[var(--text-primary)] ${
                               isIpCol ? "font-code" : ""
                             }`}
                           />
                         ) : (
                           <div
-                            className={`whitespace-normal break-words [overflow-wrap:anywhere] leading-snug ${
-                              isIpCol ? "font-code text-xs" : "text-xs"
+                            className={`min-h-[1.25em] whitespace-normal break-words [overflow-wrap:anywhere] leading-snug ${
+                              isIpCol ? "font-code" : ""
                             }`}
                           >
-                            <InlineText
-                              text={cell}
-                              allPages={allPages}
-                              onSelectPageById={onSelectPageById}
-                            />
+                            {cell ? (
+                              <InlineText
+                                text={cell}
+                                allPages={allPages}
+                                onSelectPageById={onSelectPageById}
+                              />
+                            ) : (
+                              "\u00A0"
+                            )}
                           </div>
                         )}
                       </td>

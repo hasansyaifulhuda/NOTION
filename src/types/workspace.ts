@@ -87,6 +87,7 @@ export interface MultiPlatformSnippets {
 }
 
 export type IpTableMode = "ipv4" | "ipv6" | "dual";
+export type TableScale = 100 | 85 | 75 | 65;
 
 export interface DiffComparisonData {
   syntax: string;
@@ -150,6 +151,7 @@ export interface EditorBlock {
   objectPosition?: string;
   rows?: string[][];
   colWidths?: number[];
+  tableScale?: TableScale;
   name?: string;
   size?: number;
   mimeType?: string;

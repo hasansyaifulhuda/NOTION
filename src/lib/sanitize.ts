@@ -274,6 +274,10 @@ function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       block.customHeight <= 1600
         ? Math.round(block.customHeight)
         : null;
+    block.tableScale =
+      block.tableScale === 85 || block.tableScale === 75 || block.tableScale === 65
+        ? block.tableScale
+        : 100;
   }
   if (block.type === "ipTable") {
     block.ipTableMode =
@@ -287,6 +291,10 @@ function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       block.customHeight <= 1600
         ? Math.round(block.customHeight)
         : null;
+    block.tableScale =
+      block.tableScale === 85 || block.tableScale === 75 || block.tableScale === 65
+        ? block.tableScale
+        : 100;
   }
   if (block.type === "diffComparison") {
     const rawDiff =

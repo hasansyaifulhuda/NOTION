@@ -217,6 +217,16 @@
   padding: 0.125rem 0.375rem;
 }
 
+.shanz-sup,
+.shanz-prose sup {
+  font-size: 0.72em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+  top: -0.42em;
+  font-weight: 500;
+}
+
 [data-theme="dark"] .shanz-inline-code,
 [data-theme="dark"] .shanz-prose :not(pre) > code {
   background-color: rgba(255, 255, 255, 0.08);

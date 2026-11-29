@@ -13,7 +13,7 @@ interface InlineTextProps {
 }
 
 const TOKEN_REGEX =
-  /(\[color:(#[0-9a-fA-F]{3,8})\]([\s\S]*?)\[\/color\]|\[([^\]]+)\]\(([^)\s]+)\)|\[\[([^\[\]]+)\]\]|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*)/g;
+  /(\[color:(#[0-9a-fA-F]{3,8})\]([\s\S]*?)\[\/color\]|\[([^\]]+)\]\(([^)\s]+)\)|\[\[([^\[\]]+)\]\]|`([^`]+)`|<sup>([^<>]+)<\/sup>|\$([A-Za-z0-9()]+)\^(?:\{([^}]+)\}|([+-]?[A-Za-z0-9]+))\$|\^([^^\s][^$\n^]*?)\^|\^(?:\{([^}]+)\}|([+-]?[0-9]+|[a-zA-Z]))|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*)/g;
 
 function renderTokens(
   input: string,
@@ -43,6 +43,13 @@ function renderTokens(
       linkHref,
       wikiRaw,
       codeInner,
+      supTagInner,
+      latexBase,
+      latexBraceExp,
+      latexShortExp,
+      caretWrapInner,
+      caretBraceExp,
+      caretShortExp,
       boldInner,
       underlineInner,
       strikeInner,
@@ -133,6 +140,33 @@ function renderTokens(
           {codeInner}
         </code>
       );
+    } else if (supTagInner !== undefined) {
+      nodes.push(
+        <sup key={key} className="shanz-sup">
+          {renderTokens(supTagInner, allPages, onSelectPageById, depth + 1)}
+        </sup>
+      );
+    } else if (latexBase !== undefined && (latexBraceExp !== undefined || latexShortExp !== undefined)) {
+      const exp = latexBraceExp ?? latexShortExp ?? "";
+      nodes.push(
+        <span key={key}>
+          {latexBase}
+          <sup className="shanz-sup">{exp}</sup>
+        </span>
+      );
+    } else if (caretWrapInner !== undefined) {
+      nodes.push(
+        <sup key={key} className="shanz-sup">
+          {renderTokens(caretWrapInner, allPages, onSelectPageById, depth + 1)}
+        </sup>
+      );
+    } else if (caretBraceExp !== undefined || caretShortExp !== undefined) {
+      const exp = caretBraceExp ?? caretShortExp ?? "";
+      nodes.push(
+        <sup key={key} className="shanz-sup">
+          {exp}
+        </sup>
+      );
     } else if (boldInner !== undefined) {
       nodes.push(
         <strong key={key} className="font-semibold">
@@ -169,6 +203,47 @@ function renderTokens(
   }
 
   return nodes;
+}
+
+export function toggleSuperscriptSelection(
+  text: string,
+  start: number,
+  end: number
+): { text: string; caretStart: number; caretEnd: number } {
+  const before = text.slice(0, start);
+  const selected = text.slice(start, end);
+  const after = text.slice(end);
+
+  if (start === end) {
+    return {
+      text: `${before}<sup></sup>${after}`,
+      caretStart: start + 5,
+      caretEnd: start + 5,
+    };
+  }
+
+  if (selected.startsWith("<sup>") && selected.endsWith("</sup>")) {
+    const inner = selected.slice(5, -6);
+    return {
+      text: `${before}${inner}${after}`,
+      caretStart: start,
+      caretEnd: start + inner.length,
+    };
+  }
+
+  if (before.endsWith("<sup>") && after.startsWith("</sup>")) {
+    return {
+      text: `${before.slice(0, -5)}${selected}${after.slice(6)}`,
+      caretStart: start - 5,
+      caretEnd: end - 5,
+    };
+  }
+
+  return {
+    text: `${before}<sup>${selected}</sup>${after}`,
+    caretStart: start + 5,
+    caretEnd: end + 5,
+  };
 }
 
 export function InlineText({ text, allPages, onSelectPageById }: InlineTextProps) {

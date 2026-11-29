@@ -1,7 +1,13 @@
 "use client";
 
 import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
-import { mergeAttributes, Node, wrappingInputRule } from "@tiptap/core";
+import {
+  Mark,
+  markInputRule,
+  mergeAttributes,
+  Node,
+  wrappingInputRule,
+} from "@tiptap/core";
 import CodeBlock from "@tiptap/extension-code-block";
 import HorizontalRule from "@tiptap/extension-horizontal-rule";
 import Image from "@tiptap/extension-image";
@@ -936,5 +942,32 @@ export const BacklinksBlock = Node.create({
 
   addNodeView() {
     return ReactNodeViewRenderer(BacklinksNodeView);
+  },
+});
+
+export const SuperscriptMark = Mark.create({
+  name: "superscript",
+
+  parseHTML() {
+    return [{ tag: "sup" }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ["sup", mergeAttributes(HTMLAttributes, { class: "shanz-sup" }), 0];
+  },
+
+  addKeyboardShortcuts() {
+    return {
+      "Mod-.": () => this.editor.commands.toggleMark(this.name),
+    };
+  },
+
+  addInputRules() {
+    return [
+      markInputRule({
+        find: /\^([+-]?[0-9a-zA-Z]+)\^$/,
+        type: this.type,
+      }),
+    ];
   },
 });

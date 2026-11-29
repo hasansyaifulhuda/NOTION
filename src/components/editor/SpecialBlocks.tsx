@@ -15,7 +15,9 @@ import {
   Link2,
   Loader2,
   Maximize2,
+  Minus,
   Pencil,
+  Plus,
   RefreshCw,
   Sparkles,
   X,
@@ -27,30 +29,80 @@ import {
   sanitizeSafeUrl,
 } from "@/lib/sanitize";
 import { formatFileSize } from "@/lib/storage/gdrive";
-import type { EditorBlock, WorkspacePage } from "@/types/workspace";
-import { InlineText } from "@/components/editor/InlineText";
+import type { EditorBlock, TableScale, WorkspacePage } from "@/types/workspace";
+import { InlineText, toggleSuperscriptSelection } from "@/components/editor/InlineText";
 
 export { CodeBlockView } from "@/components/editor/CodeBlockView";
+
+export const TABLE_SCALE_OPTIONS: Array<{
+  value: TableScale;
+  label: string;
+  tableTextClass: string;
+  cellPadClass: string;
+  narrowMinWidthClass: (colCount: number) => string;
+}> = [
+  {
+    value: 100,
+    label: "100% (Normal)",
+    tableTextClass: "text-xs sm:text-sm",
+    cellPadClass: "px-2 py-2 sm:px-2.5",
+    narrowMinWidthClass: (c) => (c >= 5 ? "max-[479px]:min-w-[460px]" : ""),
+  },
+  {
+    value: 85,
+    label: "85% (Sedang)",
+    tableTextClass: "text-[11px] sm:text-xs",
+    cellPadClass: "px-2 py-1.5",
+    narrowMinWidthClass: (c) => (c >= 6 ? "max-[479px]:min-w-[400px]" : ""),
+  },
+  {
+    value: 75,
+    label: "75% (Kompak)",
+    tableTextClass: "text-[10.5px] sm:text-[11px]",
+    cellPadClass: "px-1.5 py-1",
+    narrowMinWidthClass: (c) => (c >= 8 ? "max-[479px]:min-w-[360px]" : ""),
+  },
+  {
+    value: 65,
+    label: "65% (Kecil)",
+    tableTextClass: "text-[10px]",
+    cellPadClass: "px-1 py-0.5",
+    narrowMinWidthClass: () => "",
+  },
+];
+
+export function resolveTableScale(scale?: TableScale) {
+  return (
+    TABLE_SCALE_OPTIONS.find((opt) => opt.value === scale) ??
+    TABLE_SCALE_OPTIONS[0]!
+  );
+}
 
 export function AutoGrowCellTextarea({
   value,
   placeholder,
   ariaLabel,
   className = "",
+  autoFocus = false,
+  textareaRef,
   onFocus,
   onChange,
+  onEscape,
 }: {
   value: string;
   placeholder?: string;
   ariaLabel: string;
   className?: string;
+  autoFocus?: boolean;
+  textareaRef?: (el: HTMLTextAreaElement | null) => void;
   onFocus?: () => void;
   onChange: (value: string) => void;
+  onEscape?: () => void;
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const internalRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    const el = ref.current;
+    const el = internalRef.current;
     if (!el) return;
     const syncHeight = () => {
       el.style.height = "auto";
@@ -63,15 +115,48 @@ export function AutoGrowCellTextarea({
     return () => observer.disconnect();
   }, [value]);
 
+  useEffect(() => {
+    if (autoFocus && internalRef.current) {
+      const el = internalRef.current;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    }
+  }, [autoFocus]);
+
   return (
     <textarea
-      ref={ref}
+      ref={(el) => {
+        internalRef.current = el;
+        textareaRef?.(el);
+      }}
       rows={1}
       value={value}
       placeholder={placeholder}
       aria-label={ariaLabel}
       onFocus={onFocus}
       onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === ".") {
+          e.preventDefault();
+          const el = e.currentTarget;
+          const result = toggleSuperscriptSelection(
+            value,
+            el.selectionStart,
+            el.selectionEnd
+          );
+          onChange(result.text);
+          requestAnimationFrame(() => {
+            el.focus();
+            el.setSelectionRange(result.caretStart, result.caretEnd);
+          });
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onEscape?.();
+        }
+      }}
       className={`block w-full resize-none overflow-hidden bg-transparent whitespace-normal break-words [overflow-wrap:anywhere] leading-snug focus:outline-none ${className}`}
     />
   );
@@ -108,13 +193,60 @@ export function TableBlockView({
   const [activeCell, setActiveCell] = useState<{ r: number; c: number } | null>(null);
   const [livePercents, setLivePercents] = useState<number[] | null>(null);
   const [liveHeight, setLiveHeight] = useState<number | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
+  const activeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const colPercents = livePercents ?? basePercents;
+  const scaleConfig = resolveTableScale(block.tableScale);
+  const scaleIdx = TABLE_SCALE_OPTIONS.findIndex((o) => o.value === scaleConfig.value);
   const persistedHeight =
     typeof block.customHeight === "number" && Number.isFinite(block.customHeight)
       ? Math.max(100, Math.min(1600, Math.round(block.customHeight)))
       : null;
   const activeHeight = liveHeight ?? persistedHeight;
+
+  useEffect(() => {
+    if (!activeCell) return;
+    function onOutsideMouseDown(event: MouseEvent) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setActiveCell(null);
+      }
+    }
+    window.addEventListener("mousedown", onOutsideMouseDown);
+    return () => window.removeEventListener("mousedown", onOutsideMouseDown);
+  }, [activeCell]);
+
+  function stepTableScale(direction: "smaller" | "larger") {
+    // Options are ordered 100, 85, 75, 65 (larger -> smaller).
+    const nextIdx =
+      direction === "smaller"
+        ? Math.min(TABLE_SCALE_OPTIONS.length - 1, scaleIdx + 1)
+        : Math.max(0, scaleIdx - 1);
+    const nextScale = TABLE_SCALE_OPTIONS[nextIdx]?.value ?? 100;
+    if (nextScale !== scaleConfig.value) {
+      onChange({ tableScale: nextScale });
+    }
+  }
+
+  function applySuperscriptToActiveCell() {
+    if (!activeCell) return;
+    const { r, c } = activeCell;
+    const currentText = rows[r]?.[c] ?? "";
+    const el = activeTextareaRef.current;
+    const start = el ? el.selectionStart : currentText.length;
+    const end = el ? el.selectionEnd : currentText.length;
+    const result = toggleSuperscriptSelection(currentText, start, end);
+    updateCell(r, c, result.text);
+    if (el) {
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(result.caretStart, result.caretEnd);
+      });
+    }
+  }
 
   function updateCell(rIdx: number, cIdx: number, value: string) {
     const nextRows = rows.map((row, ri) =>
@@ -261,7 +393,7 @@ export function TableBlockView({
   }
 
   return (
-    <div className="my-2">
+    <div ref={containerRef} className="my-2">
       {isAdmin && activeCell && (
         <div
           role="toolbar"
@@ -309,6 +441,72 @@ export function TableBlockView({
           >
             Hapus Baris
           </button>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applySuperscriptToActiveCell();
+            }}
+            aria-label="Pangkat (Superscript)"
+            title="Pangkat / Superscript (Ctrl+.)"
+            className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-[5px] px-1.5 font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <span>
+              X<sup className="ml-[1px] text-[9px]">2</sup>
+            </span>
+          </button>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
+          <div
+            className="inline-flex items-center gap-0.5 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 p-0.5"
+            aria-label="Skala ukuran tabel"
+          >
+            <button
+              type="button"
+              disabled={scaleIdx >= TABLE_SCALE_OPTIONS.length - 1}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                stepTableScale("smaller");
+              }}
+              aria-label="Perkecil tabel"
+              title="Perkecil keseluruhan tabel"
+              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            >
+              <Minus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+            </button>
+            <select
+              aria-label="Pilih skala ukuran tabel"
+              value={scaleConfig.value}
+              onChange={(e) => {
+                const next = Number(e.target.value) as TableScale;
+                onChange({ tableScale: next });
+              }}
+              className="h-6 rounded-[4px] bg-transparent px-1 text-[11px] font-medium text-[var(--text-primary)] focus:outline-none"
+            >
+              {TABLE_SCALE_OPTIONS.map((opt) => (
+                <option
+                  key={opt.value}
+                  value={opt.value}
+                  className="bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={scaleIdx <= 0}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                stepTableScale("larger");
+              }}
+              aria-label="Perbesar tabel"
+              title="Perbesar keseluruhan tabel"
+              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            >
+              <Plus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
           {persistedHeight !== null && (
             <>
               <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
@@ -342,9 +540,7 @@ export function TableBlockView({
         <div className="w-full max-w-full overflow-x-auto overflow-y-visible">
           <table
             ref={tableRef}
-            className={`w-full table-fixed border-collapse text-left text-xs sm:text-sm ${
-              colCount >= 5 ? "max-[479px]:min-w-[460px]" : ""
-            }`}
+            className={`w-full table-fixed border-collapse text-left ${scaleConfig.tableTextClass} ${scaleConfig.narrowMinWidthClass(colCount)}`}
             style={activeHeight !== null ? { height: `${activeHeight}px` } : undefined}
           >
             <colgroup>
@@ -358,48 +554,67 @@ export function TableBlockView({
                 const CellTag = isHeader ? "th" : "td";
                 return (
                   <tr key={rIdx}>
-                    {row.map((cell, cIdx) => (
-                      <CellTag
-                        key={cIdx}
-                        onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
-                        className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] px-2 py-2 align-top whitespace-normal break-words [overflow-wrap:anywhere] sm:px-2.5 ${
-                          isHeader ? "bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)]" : ""
-                        } ${
-                          activeCell?.r === rIdx && activeCell?.c === cIdx
-                            ? "ring-1 ring-inset ring-[var(--accent)]"
-                            : ""
-                        }`}
-                      >
-                        {isAdmin ? (
-                          <AutoGrowCellTextarea
-                            value={cell}
-                            onFocus={() => setActiveCell({ r: rIdx, c: cIdx })}
-                            onChange={(val) => updateCell(rIdx, cIdx, val)}
-                            placeholder={isHeader ? `Kolom ${cIdx + 1}` : ""}
-                            ariaLabel={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
-                            className="text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 sm:text-sm"
-                          />
-                        ) : (
-                          <div className="whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
-                            <InlineText
-                              text={cell}
-                              allPages={allPages}
-                              onSelectPageById={onSelectPageById}
+                    {row.map((cell, cIdx) => {
+                      const isCellEditing =
+                        isAdmin && activeCell?.r === rIdx && activeCell?.c === cIdx;
+                      return (
+                        <CellTag
+                          key={cIdx}
+                          onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
+                          className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] ${scaleConfig.cellPadClass} align-top whitespace-normal break-words [overflow-wrap:anywhere] ${
+                            isHeader ? "bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)]" : ""
+                          } ${
+                            isCellEditing
+                              ? "ring-1 ring-inset ring-[var(--accent)]"
+                              : isAdmin
+                                ? "cursor-text"
+                                : ""
+                          }`}
+                        >
+                          {isCellEditing ? (
+                            <AutoGrowCellTextarea
+                              autoFocus
+                              textareaRef={(el) => {
+                                activeTextareaRef.current = el;
+                              }}
+                              value={cell}
+                              onFocus={() => setActiveCell({ r: rIdx, c: cIdx })}
+                              onChange={(val) => updateCell(rIdx, cIdx, val)}
+                              onEscape={() => setActiveCell(null)}
+                              placeholder={isHeader ? `Kolom ${cIdx + 1}` : ""}
+                              ariaLabel={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
+                              className="text-[inherit] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60"
                             />
-                          </div>
-                        )}
+                          ) : (
+                            <div className="min-h-[1.25em] whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
+                              {cell ? (
+                                <InlineText
+                                  text={cell}
+                                  allPages={allPages}
+                                  onSelectPageById={onSelectPageById}
+                                />
+                              ) : isAdmin && isHeader ? (
+                                <span className="text-[var(--text-secondary)]/55">
+                                  Kolom {cIdx + 1}
+                                </span>
+                              ) : (
+                                "\u00A0"
+                              )}
+                            </div>
+                          )}
 
-                        {isAdmin && cIdx < colCount - 1 && (
-                          <span
-                            role="separator"
-                            aria-orientation="vertical"
-                            aria-label={`Ubah proporsi lebar kolom ${cIdx + 1}`}
-                            onPointerDown={(e) => startColResize(cIdx, e)}
-                            className="column-resize-handle touch-none opacity-0 transition-opacity hover:opacity-100"
-                          />
-                        )}
-                      </CellTag>
-                    ))}
+                          {isAdmin && cIdx < colCount - 1 && (
+                            <span
+                              role="separator"
+                              aria-orientation="vertical"
+                              aria-label={`Ubah proporsi lebar kolom ${cIdx + 1}`}
+                              onPointerDown={(e) => startColResize(cIdx, e)}
+                              className="column-resize-handle touch-none opacity-0 transition-opacity hover:opacity-100"
+                            />
+                          )}
+                        </CellTag>
+                      );
+                    })}
                   </tr>
                 );
               })}
