@@ -20,15 +20,11 @@ const BAR_WIDTH: Record<1 | 2 | 3, string> = {
   3: "w-2.5",
 };
 
-export function HeadingMinibar({
-  headings,
-  onJumpToHeading,
-}: HeadingMinibarProps) {
-  const [hovered, setHovered] = useState(false);
+export function useActiveHeadingIndex(headings: TocHeading[]): [number, (idx: number) => void] {
   const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
-    if (headings.length === 0 || typeof IntersectionObserver === "undefined") {
+    if (headings.length === 0 || typeof window === "undefined") {
       return;
     }
 
@@ -37,25 +33,46 @@ export function HeadingMinibar({
     );
     if (elements.length === 0) return;
 
-    const visibleSet = new Set<number>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const idx = elements.indexOf(entry.target as HTMLElement);
-          if (idx === -1) continue;
-          if (entry.isIntersecting) visibleSet.add(idx);
-          else visibleSet.delete(idx);
+    let rafId: number | null = null;
+    function syncActiveHeading() {
+      rafId = null;
+      const offsetTop = 104;
+      let current = 0;
+      for (let i = 0; i < elements.length; i++) {
+        const rect = elements[i]!.getBoundingClientRect();
+        if (rect.top <= offsetTop) {
+          current = i;
+        } else {
+          break;
         }
-        if (visibleSet.size > 0) {
-          setActiveIndex(Math.min(...Array.from(visibleSet)));
-        }
-      },
-      { rootMargin: "-72px 0px -65% 0px", threshold: 0.05 }
-    );
+      }
+      setActiveIndex(current);
+    }
 
-    for (const el of elements) observer.observe(el);
-    return () => observer.disconnect();
+    function onScroll() {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(syncActiveHeading);
+    }
+
+    syncActiveHeading();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, [headings]);
+
+  return [activeIndex, setActiveIndex];
+}
+
+export function HeadingMinibar({
+  headings,
+  onJumpToHeading,
+}: HeadingMinibarProps) {
+  const [hovered, setHovered] = useState(false);
+  const [activeIndex, setActiveIndex] = useActiveHeadingIndex(headings);
 
   if (headings.length === 0) return null;
 
@@ -136,6 +153,7 @@ export function MobileTocButton({
   onJumpToHeading,
 }: HeadingMinibarProps) {
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useActiveHeadingIndex(headings);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -183,24 +201,32 @@ export function MobileTocButton({
             Daftar Isi ({headings.length})
           </p>
           <ul className="mt-1.5 max-h-64 space-y-0.5 overflow-y-auto">
-            {headings.map((h) => (
-              <li
-                key={`mob-${h.index}-${h.text}`}
-                style={{ paddingLeft: `${(h.level - 1) * 10}px` }}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false);
-                    onJumpToHeading(h.index);
-                  }}
-                  className="w-full truncate rounded-[5px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            {headings.map((h) => {
+              const isActive = h.index === activeIndex;
+              return (
+                <li
+                  key={`mob-${h.index}-${h.text}`}
+                  style={{ paddingLeft: `${(h.level - 1) * 10}px` }}
                 >
-                  {h.text || "Judul kosong"}
-                </button>
-              </li>
-            ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActiveIndex(h.index);
+                      setOpen(false);
+                      onJumpToHeading(h.index);
+                    }}
+                    className={`w-full truncate rounded-[5px] px-2 py-1.5 text-left text-xs transition-colors ${
+                      isActive
+                        ? "bg-[var(--bg-active)] font-medium text-[var(--accent)]"
+                        : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    {h.text || "Judul kosong"}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

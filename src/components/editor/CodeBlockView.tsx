@@ -6,6 +6,7 @@ import {
   Code2,
   Copy,
   Cpu,
+  ListOrdered,
   Network,
   SquareTerminal,
   Terminal,
@@ -16,6 +17,7 @@ import { highlightCodeLine, TOKEN_COLOR_CLASS } from "@/lib/syntaxHighlight";
 import type { EditorBlock } from "@/types/workspace";
 
 export const PROGRAMMING_LANGUAGES = [
+  { value: "bash", label: "Bash / Linux" },
   { value: "python", label: "Python" },
   { value: "javascript", label: "JavaScript" },
   { value: "typescript", label: "TypeScript" },
@@ -85,6 +87,7 @@ export function HighlightedCodeSurface({
   language,
   isAdmin,
   wordWrap,
+  showLineNumbers = true,
   placeholder,
   ariaLabel,
   maxHeightClass = "max-h-[380px]",
@@ -94,6 +97,7 @@ export function HighlightedCodeSurface({
   language: string;
   isAdmin: boolean;
   wordWrap: boolean;
+  showLineNumbers?: boolean;
   placeholder: string;
   ariaLabel: string;
   maxHeightClass?: string;
@@ -131,7 +135,7 @@ export function HighlightedCodeSurface({
           wordWrap ? "w-full" : "w-max min-w-full"
         }`}
       >
-        {!wordWrap && (
+        {showLineNumbers && !wordWrap && (
           <div
             aria-hidden="true"
             className="sticky left-0 z-10 shrink-0 select-none border-r border-white/8 bg-[#161513] py-3 pl-3 pr-2.5 text-right font-code text-[12px] leading-[22px] tabular-nums text-[#6d675c]"
@@ -273,6 +277,16 @@ export function CodeBlockView({
 }) {
   const [copied, setCopied] = useState(false);
   const [showSource, setShowSource] = useState(false);
+  const [showLineNumbers, setShowLineNumbers] = useState(true);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const wordWrap = Boolean(block.wrap);
   const lang = block.language ?? "";
@@ -286,7 +300,13 @@ export function CodeBlockView({
     try {
       await navigator.clipboard?.writeText(codeText);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       // Ignore clipboard denials.
     }
@@ -361,7 +381,33 @@ export function CodeBlockView({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="print-hidden flex items-center gap-1.5">
+          {(!isMermaid || showSource) && !wordWrap && (
+            <button
+              type="button"
+              onClick={() => setShowLineNumbers((prev) => !prev)}
+              aria-pressed={showLineNumbers}
+              aria-label={
+                showLineNumbers
+                  ? "Sembunyikan nomor baris"
+                  : "Tampilkan nomor baris"
+              }
+              title={
+                showLineNumbers
+                  ? "Sembunyikan nomor baris"
+                  : "Tampilkan nomor baris"
+              }
+              className={`flex h-6 items-center gap-1 rounded-[4px] border px-2 text-[11px] transition-colors ${
+                showLineNumbers
+                  ? "border-[#6fb396]/50 bg-[#6fb396]/20 text-[#83c2a7]"
+                  : "border-white/10 bg-white/5 text-[#b8b1a3] hover:bg-white/15 hover:text-white"
+              }`}
+            >
+              <ListOrdered className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden sm:inline">Baris</span>
+            </button>
+          )}
+
           {isAdmin && (!isMermaid || showSource) && (
             <button
               type="button"
@@ -411,6 +457,7 @@ export function CodeBlockView({
             language={lang}
             isAdmin={isAdmin}
             wordWrap={wordWrap}
+            showLineNumbers={showLineNumbers}
             placeholder={
               terminalPreset?.placeholder ??
               (isMermaid

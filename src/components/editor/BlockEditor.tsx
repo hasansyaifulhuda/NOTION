@@ -775,6 +775,27 @@ export function BlockEditor({
     commitBlocks(blocks.map((b) => (b.id === blockId ? { ...b, ...patch } : b)));
   }
 
+  function setToggleOpenState(blockId: string, nextOpen: boolean) {
+    const next = blocks.map((b) => (b.id === blockId ? { ...b, open: nextOpen } : b));
+    if (isAdmin) {
+      commitBlocks(next);
+    } else {
+      // Visitors studying exercises can toggle locally without attempting cloud writes.
+      setBlocks(next);
+    }
+  }
+
+  function setAllTogglesOpen(nextOpen: boolean) {
+    const next = blocks.map((b) =>
+      b.type === "toggle" ? { ...b, open: nextOpen } : b
+    );
+    if (isAdmin) {
+      commitBlocks(next);
+    } else {
+      setBlocks(next);
+    }
+  }
+
   function applySmartTableLayout(block: EditorBlock, preset: SmartTablePreset) {
     const patch = computeSmartTablePatch(block, preset);
     updateBlock(block.id, patch);
@@ -1036,6 +1057,36 @@ export function BlockEditor({
         </p>
       ) : (
         <div className="space-y-3 pt-2">
+          {(() => {
+            const toggleBlocks = blocks.filter((b) => b.type === "toggle");
+            if (toggleBlocks.length <= 1) return null;
+            const allOpen = toggleBlocks.every((b) => b.open ?? true);
+            return (
+              <div className="print-hidden flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setAllTogglesOpen(!allOpen)}
+                  aria-label={
+                    allOpen
+                      ? "Tutup semua blok toggle di halaman ini"
+                      : "Buka semua blok toggle di halaman ini"
+                  }
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/50 hover:bg-[var(--bg-hover)]"
+                >
+                  {allOpen ? (
+                    <ChevronRight className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>
+                    {allOpen
+                      ? `Tutup Semua Toggle (${toggleBlocks.length})`
+                      : `Buka Semua Toggle (${toggleBlocks.length})`}
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
           {blocks.map((block, index) => {
             const isEditing = isAdmin && editingBlockId === block.id;
             const isHeading =
@@ -1586,7 +1637,9 @@ export function BlockEditor({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => updateBlock(block.id, { open: !(block.open ?? true) })}
+                        onClick={() =>
+                          setToggleOpenState(block.id, !(block.open ?? true))
+                        }
                         aria-expanded={block.open ?? true}
                         aria-label={block.open ?? true ? "Tutup toggle" : "Buka toggle"}
                         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -1610,7 +1663,9 @@ export function BlockEditor({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => updateBlock(block.id, { open: !(block.open ?? true) })}
+                          onClick={() =>
+                            setToggleOpenState(block.id, !(block.open ?? true))
+                          }
                           className="min-w-0 flex-1 text-left text-sm font-medium text-[var(--text-primary)]"
                         >
                           {block.summary || "Detail"}

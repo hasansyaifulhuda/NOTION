@@ -67,7 +67,7 @@ export function BackupModal({
       const dateTag = new Date().toISOString().slice(0, 10);
       const result = await uploadFileToGDrive(
         token,
-        `shanz-workspace-backup-${dateTag}.json`,
+        `cloudnote-backup-${dateTag}.json`,
         "application/json",
         json
       );
@@ -86,12 +86,14 @@ export function BackupModal({
     const json = buildJsonBackup(pages);
     const dateTag = new Date().toISOString().slice(0, 10);
     downloadTextFile(
-      `shanz-workspace-backup-${dateTag}.json`,
+      `cloudnote-backup-${dateTag}.json`,
       json,
       "application/json"
     );
     setErrorText(null);
-    setStatusText(`File backup JSON (${pages.length} halaman) berhasil diunduh.`);
+    setStatusText(
+      `File backup JSON (${pages.length} folder/halaman lengkap beserta section & blok) berhasil diunduh.`
+    );
   }
 
   function handleExportActiveMarkdown() {

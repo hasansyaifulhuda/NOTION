@@ -1,4 +1,5 @@
 import { getCurrentAuthState } from "@/lib/auth";
+import { blocksToMarkdown, parseBlocksFromPage } from "@/lib/blocks";
 import {
   isValidSlug,
   sanitizeCoverUrl,
@@ -33,6 +34,7 @@ interface GoogleTokenResponse {
 const GDRIVE_TOKEN_STORAGE_KEY = "shanz_gdrive_token";
 
 const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
+const DRIVE_ID_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
 const ALLOWED_COVER_PRESETS = new Set([
   "preset:sand",
   "preset:sage",
@@ -154,11 +156,15 @@ export async function requestGDriveAccessToken(): Promise<string> {
 }
 
 export function buildJsonBackup(pages: WorkspacePage[]): string {
+  const sanitizedPages = pages.map((page) => ({
+    ...page,
+    blocks: sanitizeTiptapDocument(page.blocks),
+  }));
   const snapshot: BackupSnapshot = {
     version: 1,
     exported_at: new Date().toISOString(),
-    workspace: "shanz-workspace",
-    pages,
+    workspace: "cloudnote",
+    pages: sanitizedPages,
   };
   return JSON.stringify(snapshot, null, 2);
 }
@@ -167,8 +173,13 @@ export function buildMarkdownBackup(pages: WorkspacePage[]): string {
   return pages
     .map((page) => {
       const status = page.is_published ? "Publik" : "Draf";
-      const header = `# ${page.title}\n\nSlug: ${page.slug}\nStatus: ${status}\nDiperbarui: ${page.updated_at}\n`;
-      return `${header}\n${page.content_md.trim()}\n`;
+      const parsedBlocks = parseBlocksFromPage(page);
+      const renderedBody =
+        parsedBlocks.length > 0
+          ? blocksToMarkdown(page.title, parsedBlocks)
+          : `# ${page.title}\n\n${page.content_md.trim()}`;
+      const metaHeader = `<!-- slug: ${page.slug} | status: ${status} | updated: ${page.updated_at} -->\n\n`;
+      return `${metaHeader}${renderedBody.trim()}\n`;
     })
     .join("\n---\n\n");
 }
@@ -258,11 +269,11 @@ export function parseBackupSnapshot(rawJson: string): WorkspacePage[] {
 
   if (
     !parsed ||
-    parsed.workspace !== "shanz-workspace" ||
+    (parsed.workspace !== "cloudnote" && parsed.workspace !== "shanz-workspace") ||
     parsed.version !== 1 ||
     !Array.isArray(parsed.pages)
   ) {
-    throw new Error("Format file backup JSON tidak valid untuk Shanz Workspace.");
+    throw new Error("Format file backup JSON tidak valid untuk CLOUDNOTE.");
   }
 
   return parsed.pages.map((entry, index) => validateRestoredPage(entry, index));
@@ -279,14 +290,16 @@ export async function listDriveSubfolders(
   parentFolderId?: string
 ): Promise<DriveFolder[]> {
   const { folderId } = getGDriveConfig();
-  const targetParent = parentFolderId || folderId;
+  const targetParent = (parentFolderId || folderId).trim();
   if (!targetParent) {
     throw new Error("Folder Google Drive belum dikonfigurasi pada environment.");
   }
+  if (!DRIVE_ID_REGEX.test(targetParent)) {
+    throw new Error("ID folder Google Drive tidak valid.");
+  }
 
   const token = await requestGDriveAccessToken();
-  const escapedParent = targetParent.replace(/'/g, "\\'");
-  const q = `'${escapedParent}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+  const q = `'${targetParent}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
   const params = new URLSearchParams({
     q,
     orderBy: "name asc",
@@ -319,9 +332,12 @@ export async function createDriveSubfolder(
   }
 
   const { folderId } = getGDriveConfig();
-  const targetParent = parentFolderId || folderId;
+  const targetParent = (parentFolderId || folderId).trim();
   if (!targetParent) {
     throw new Error("Folder Google Drive belum dikonfigurasi pada environment.");
+  }
+  if (!DRIVE_ID_REGEX.test(targetParent)) {
+    throw new Error("ID folder Google Drive tidak valid.");
   }
 
   const token = await requestGDriveAccessToken();

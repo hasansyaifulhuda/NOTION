@@ -223,6 +223,6 @@ export interface PageMark {
 export interface BackupSnapshot {
   version: 1;
   exported_at: string;
-  workspace: "shanz-workspace";
+  workspace: "cloudnote" | "shanz-workspace";
   pages: WorkspacePage[];
 }

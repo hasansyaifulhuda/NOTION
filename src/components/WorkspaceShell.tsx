@@ -67,6 +67,7 @@ import type {
 } from "@/types/workspace";
 import {
   blocksToMarkdown,
+  blocksToPlainText,
   collectSubtreeIds,
   getAncestorChain,
   getFolderContentSections,
@@ -1473,7 +1474,7 @@ export function WorkspaceShell() {
     const dateStamp = new Date().toISOString().slice(0, 10);
     const json = buildJsonBackup(pagesRef.current);
     downloadTextFile(
-      `shanz-workspace-backup-${dateStamp}.json`,
+      `cloudnote-backup-${dateStamp}.json`,
       json,
       "application/json"
     );
@@ -1555,16 +1556,46 @@ export function WorkspaceShell() {
       );
   }, [activePage, activePageIsFolder, contentPages]);
 
+  const activeReadingMeta = useMemo(() => {
+    if (!activePage || activePageIsFolder) return null;
+    const parsedBlocks = parseBlocksFromPage(activePage);
+    const plain = (
+      blocksToPlainText(parsedBlocks).trim() || activePage.content_md.trim()
+    ).trim();
+    const wordCount = plain ? plain.split(/\s+/).filter(Boolean).length : 0;
+    const readingMinutes = wordCount === 0 ? 1 : Math.max(1, Math.ceil(wordCount / 200));
+    return {
+      readingMinutes,
+      wordCount,
+      blockCount: parsedBlocks.length,
+    };
+  }, [activePage, activePageIsFolder]);
+
   const siblingNav = useMemo(() => {
     if (!activePage || activePageIsFolder) {
       return { prev: null, next: null };
     }
+    const parentFolder = activePage.parent_id
+      ? pagesById.get(activePage.parent_id) ?? null
+      : null;
+    const parentSections = parentFolder
+      ? getFolderContentSections(parentFolder)
+      : [];
+    const sectionOrder = new Map(parentSections.map((s, i) => [s.id, i]));
+
+    const getSectionRank = (item: WorkspacePage) => {
+      const sid = getItemGroupSectionId(item);
+      if (!sid) return -1;
+      return sectionOrder.has(sid) ? sectionOrder.get(sid)! : -1;
+    };
+
     const siblings = contentPages
       .filter(
         (item) => item.parent_id === activePage.parent_id && !isFolderPage(item)
       )
       .sort(
         (a, b) =>
+          getSectionRank(a) - getSectionRank(b) ||
           a.position - b.position ||
           a.created_at.localeCompare(b.created_at)
       );
@@ -1574,7 +1605,7 @@ export function WorkspaceShell() {
       prev: idx > 0 ? siblings[idx - 1] ?? null : null,
       next: idx < siblings.length - 1 ? siblings[idx + 1] ?? null : null,
     };
-  }, [activePage, activePageIsFolder, contentPages]);
+  }, [activePage, activePageIsFolder, contentPages, pagesById]);
 
   async function handleReorderMaterial(
     groupItems: WorkspacePage[],
@@ -2190,6 +2221,7 @@ export function WorkspaceShell() {
 
             <PageProperties
               updatedAt={activePage.updated_at}
+              readingMeta={activeReadingMeta}
               extra={
                 activePageHeadings.length > 0 ? (
                   <MobileTocButton

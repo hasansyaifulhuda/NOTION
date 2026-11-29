@@ -1,6 +1,7 @@
 "use client";
 
 import { BookOpen, List } from "lucide-react";
+import { useActiveHeadingIndex } from "@/components/editor/HeadingMinibar";
 
 export interface TocHeading {
   index: number;
@@ -19,6 +20,7 @@ export function TableOfContents({
   wordCount,
   onJumpToHeading,
 }: TableOfContentsProps) {
+  const [activeIndex, setActiveIndex] = useActiveHeadingIndex(headings);
   const readingMinutes = wordCount === 0 ? 0 : Math.max(1, Math.ceil(wordCount / 200));
 
   return (
@@ -43,20 +45,31 @@ export function TableOfContents({
             <span>Daftar Isi</span>
           </p>
           <ul className="mt-2 space-y-1">
-            {headings.map((item) => (
-              <li
-                key={`${item.index}-${item.text}`}
-                style={{ paddingLeft: `${(item.level - 1) * 12}px` }}
-              >
-                <button
-                  type="button"
-                  onClick={() => onJumpToHeading(item.index)}
-                  className="w-full truncate rounded-[4px] px-1.5 py-1 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            {headings.map((item) => {
+              const isActive = item.index === activeIndex;
+              return (
+                <li
+                  key={`${item.index}-${item.text}`}
+                  style={{ paddingLeft: `${(item.level - 1) * 12}px` }}
                 >
-                  {item.text || "Judul kosong"}
-                </button>
-              </li>
-            ))}
+                  <button
+                    type="button"
+                    aria-current={isActive ? "location" : undefined}
+                    onClick={() => {
+                      setActiveIndex(item.index);
+                      onJumpToHeading(item.index);
+                    }}
+                    className={`w-full truncate rounded-[4px] px-1.5 py-1 text-left text-xs transition-colors ${
+                      isActive
+                        ? "bg-[var(--bg-active)] font-medium text-[var(--accent)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {item.text || "Judul kosong"}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

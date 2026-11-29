@@ -413,14 +413,14 @@ export function SiblingPageNav({
   return (
     <nav
       aria-label="Navigasi materi sebelumnya dan selanjutnya"
-      className="mt-10 grid grid-cols-1 gap-3 border-t border-[var(--border-subtle)] pt-6 sm:grid-cols-2"
+      className="print-hidden mt-10 grid grid-cols-1 gap-3 border-t border-[var(--border-subtle)] pt-6 sm:grid-cols-2"
     >
       {prevPage ? (
         <button
           type="button"
           onClick={() => onSelectPage(prevPage.id)}
-          aria-label={`Sebelumnya: ${prevPage.title}`}
-          className="group flex min-h-[64px] items-center gap-3 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 px-4 py-3 text-left transition-colors hover:border-[var(--accent)]/55 hover:bg-[var(--bg-hover)]/70"
+          aria-label={`Materi Sebelumnya: ${prevPage.title}`}
+          className="group flex min-h-[68px] items-center gap-3 rounded-xl border border-black/10 bg-black/[0.015] px-4 py-3 text-left transition-all duration-200 hover:border-black/20 hover:bg-black/[0.04] active:scale-[0.99] dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-white/25 dark:hover:bg-white/[0.06] dark:hover:shadow-[0_0_15px_rgba(255,255,255,0.04)]"
         >
           <ArrowLeft
             className="h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform group-hover:-translate-x-0.5 group-hover:text-[var(--accent)]"
@@ -429,7 +429,7 @@ export function SiblingPageNav({
           />
           <span className="min-w-0 flex-1">
             <span className="block text-[11px] font-medium text-[var(--text-secondary)]">
-              Sebelumnya
+              Materi Sebelumnya
             </span>
             <span className="mt-0.5 flex items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
               <PageIcon icon={prevPage.icon} className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
@@ -445,12 +445,12 @@ export function SiblingPageNav({
         <button
           type="button"
           onClick={() => onSelectPage(nextPage.id)}
-          aria-label={`Selanjutnya: ${nextPage.title}`}
-          className="group flex min-h-[64px] items-center justify-end gap-3 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 px-4 py-3 text-right transition-colors hover:border-[var(--accent)]/55 hover:bg-[var(--bg-hover)]/70"
+          aria-label={`Materi Selanjutnya: ${nextPage.title}`}
+          className="group flex min-h-[68px] items-center justify-end gap-3 rounded-xl border border-black/10 bg-black/[0.015] px-4 py-3 text-right transition-all duration-200 hover:border-black/20 hover:bg-black/[0.04] active:scale-[0.99] dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-white/25 dark:hover:bg-white/[0.06] dark:hover:shadow-[0_0_15px_rgba(255,255,255,0.04)]"
         >
           <span className="min-w-0 flex-1">
             <span className="block text-[11px] font-medium text-[var(--text-secondary)]">
-              Selanjutnya
+              Materi Selanjutnya
             </span>
             <span className="mt-0.5 flex items-center justify-end gap-1.5 text-sm font-medium text-[var(--text-primary)]">
               <span className="truncate">{nextPage.title}</span>

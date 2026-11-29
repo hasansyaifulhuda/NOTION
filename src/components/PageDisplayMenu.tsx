@@ -284,7 +284,7 @@ export function PageDisplayMenu({
                     className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   >
                     <FileDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>Ekspor Markdown (.md)</span>
+                    <span>Export Halaman Ini (.md)</span>
                   </button>
                 )}
 
