@@ -1,8 +1,14 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { sanitizeImageUrl } from "@/lib/sanitize";
-import { IconColorPicker } from "@/components/IconColorPicker";
+
+const IconColorPicker = dynamic(
+  () =>
+    import("@/components/IconColorPicker").then((mod) => mod.IconColorPicker),
+  { ssr: false }
+);
 import {
   Activity,
   Archive,

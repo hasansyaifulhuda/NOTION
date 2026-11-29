@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -204,6 +204,88 @@ function FolderActionMenu({
   );
 }
 
+const FolderRow = memo(function FolderRow({
+  folder,
+  role,
+  index,
+  orderedGroup,
+  onSelectPage,
+  onSidePeek,
+  onReorderFolder,
+  onOpenIconPicker,
+  onTogglePublish,
+  onMoveToTrash,
+}: {
+  folder: WorkspacePage;
+  role: AccessRole;
+  index: number;
+  orderedGroup: WorkspacePage[];
+  onSelectPage: (pageId: string) => void;
+  onSidePeek: (folder: WorkspacePage) => void;
+  onReorderFolder: (
+    orderedGroup: WorkspacePage[],
+    index: number,
+    direction: "up" | "down"
+  ) => void;
+  onOpenIconPicker: (folder: WorkspacePage) => void;
+  onTogglePublish: (folder: WorkspacePage) => void;
+  onMoveToTrash: (folder: WorkspacePage) => void;
+}) {
+  return (
+    <tr className="group transition-colors hover:bg-[var(--bg-hover)]">
+      <td className="py-2 pl-2 pr-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onSelectPage(folder.id)}
+            className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2.5 text-left text-sm text-[var(--text-primary)]"
+          >
+            <PageIcon
+              icon={folder.icon}
+              fallback="folder"
+              className="h-4 w-4 shrink-0 text-[var(--accent)]"
+            />
+            <span className="truncate font-medium underline decoration-[var(--border-subtle)] underline-offset-4 group-hover:decoration-[var(--accent)]">
+              {folder.title}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSidePeek(folder)}
+            aria-label={`Buka pratinjau samping ${folder.title}`}
+            className="hidden h-7 shrink-0 items-center gap-1 rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium tracking-wide text-[var(--text-secondary)] opacity-0 transition-opacity hover:border-[var(--accent)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100 md:inline-flex"
+          >
+            <PanelRight className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+            <span>OPEN</span>
+          </button>
+        </div>
+      </td>
+
+      <td className="border-l border-[var(--border-subtle)] py-2 pl-3 pr-1.5 text-[11px] text-[var(--text-secondary)] sm:text-xs">
+        <div className="flex items-center justify-between gap-1">
+          <time dateTime={folder.updated_at} className="truncate">
+            {formatEditedTime(folder.updated_at)}
+          </time>
+
+          {role === "admin" && (
+            <FolderActionMenu
+              folder={folder}
+              canMoveUp={index > 0}
+              canMoveDown={index < orderedGroup.length - 1}
+              onMoveUp={() => onReorderFolder(orderedGroup, index, "up")}
+              onMoveDown={() => onReorderFolder(orderedGroup, index, "down")}
+              onOpenIconPicker={() => onOpenIconPicker(folder)}
+              onTogglePublish={() => onTogglePublish(folder)}
+              onMoveToTrash={() => onMoveToTrash(folder)}
+            />
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+});
+
 export function HomeDirectoryView({
   role,
   activeTab,
@@ -401,64 +483,19 @@ export function HomeDirectoryView({
               </tr>
             ) : (
               visibleFolders.map((folder, idx) => (
-                <tr
+                <FolderRow
                   key={folder.id}
-                  className="group transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  <td className="py-2 pl-2 pr-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onSelectPage(folder.id)}
-                        className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2.5 text-left text-sm text-[var(--text-primary)]"
-                      >
-                        <PageIcon
-                          icon={folder.icon}
-                          fallback="folder"
-                          className="h-4 w-4 shrink-0 text-[var(--accent)]"
-                        />
-                        <span className="truncate font-medium underline decoration-[var(--border-subtle)] underline-offset-4 group-hover:decoration-[var(--accent)]">
-                          {folder.title}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onSidePeek(folder)}
-                        aria-label={`Buka pratinjau samping ${folder.title}`}
-                        className="hidden h-7 shrink-0 items-center gap-1 rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium tracking-wide text-[var(--text-secondary)] opacity-0 transition-opacity hover:border-[var(--accent)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100 md:inline-flex"
-                      >
-                        <PanelRight className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                        <span>OPEN</span>
-                      </button>
-                    </div>
-                  </td>
-
-                  <td className="border-l border-[var(--border-subtle)] py-2 pl-3 pr-1.5 text-[11px] text-[var(--text-secondary)] sm:text-xs">
-                    <div className="flex items-center justify-between gap-1">
-                      <time dateTime={folder.updated_at} className="truncate">
-                        {formatEditedTime(folder.updated_at)}
-                      </time>
-
-                      {role === "admin" && (
-                        <FolderActionMenu
-                          folder={folder}
-                          canMoveUp={idx > 0}
-                          canMoveDown={idx < visibleFolders.length - 1}
-                          onMoveUp={() =>
-                            onReorderFolder(visibleFolders, idx, "up")
-                          }
-                          onMoveDown={() =>
-                            onReorderFolder(visibleFolders, idx, "down")
-                          }
-                          onOpenIconPicker={() => onOpenIconPicker(folder)}
-                          onTogglePublish={() => onTogglePublish(folder)}
-                          onMoveToTrash={() => onMoveToTrash(folder)}
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
+                  folder={folder}
+                  role={role}
+                  index={idx}
+                  orderedGroup={visibleFolders}
+                  onSelectPage={onSelectPage}
+                  onSidePeek={onSidePeek}
+                  onReorderFolder={onReorderFolder}
+                  onOpenIconPicker={onOpenIconPicker}
+                  onTogglePublish={onTogglePublish}
+                  onMoveToTrash={onMoveToTrash}
+                />
               ))
             )}
           </tbody>

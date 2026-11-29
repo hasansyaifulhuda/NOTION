@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -164,6 +164,96 @@ function MaterialRowMenu({
   );
 }
 
+const MaterialRow = memo(function MaterialRow({
+  item,
+  index,
+  rows,
+  role,
+  readStatus,
+  onSelectPage,
+  onEditMaterial,
+  onMoveMaterial,
+  onDeleteMaterial,
+}: {
+  item: WorkspacePage;
+  index: number;
+  rows: WorkspacePage[];
+  role: AccessRole;
+  readStatus: PageMark["read_status"];
+  onSelectPage: (pageId: string) => void;
+  onEditMaterial: (page: WorkspacePage) => void;
+  onMoveMaterial: (
+    groupItems: WorkspacePage[],
+    index: number,
+    direction: "up" | "down"
+  ) => void;
+  onDeleteMaterial: (page: WorkspacePage) => void;
+}) {
+  const isSubFolder = isFolderPage(item);
+  return (
+    <li className="group">
+      <div className="flex min-h-[44px] items-center justify-between gap-2 px-0 py-1 transition-colors hover:bg-[var(--bg-hover)]">
+        <button
+          type="button"
+          onClick={() => onSelectPage(item.id)}
+          className="inline-flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-0 text-left text-sm leading-none text-[var(--text-primary)]"
+        >
+          <PageIcon
+            icon={item.icon}
+            fallback={isSubFolder ? "folder" : "file"}
+            className="h-4 w-4 shrink-0 text-[var(--accent)]"
+          />
+          <span className="truncate font-medium leading-snug underline decoration-[var(--border-subtle)] underline-offset-4 group-hover:decoration-[var(--accent)]">
+            {item.title}
+          </span>
+          {isSubFolder && (
+            <ChevronRight
+              className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]/65 transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          )}
+          {!item.is_published && (
+            <span className="shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] leading-none text-[var(--text-secondary)]">
+              Pribadi
+            </span>
+          )}
+          {readStatus === "done" && (
+            <span
+              title="Sudah Dibaca"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/12 px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--accent)]"
+            >
+              <CheckCircle2 className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+              <span className="hidden sm:inline">Selesai</span>
+            </span>
+          )}
+          {readStatus === "reading" && (
+            <span
+              title="Sedang Dipelajari"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] leading-none text-[var(--text-secondary)]"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[#F2994A]" aria-hidden="true" />
+              <span className="hidden sm:inline">Dipelajari</span>
+            </span>
+          )}
+        </button>
+
+        {role === "admin" && (
+          <MaterialRowMenu
+            item={item}
+            canMoveUp={index > 0}
+            canMoveDown={index < rows.length - 1}
+            onEdit={() => onEditMaterial(item)}
+            onMoveUp={() => onMoveMaterial(rows, index, "up")}
+            onMoveDown={() => onMoveMaterial(rows, index, "down")}
+            onDelete={() => onDeleteMaterial(item)}
+          />
+        )}
+      </div>
+    </li>
+  );
+});
+
 export function FolderMaterialsList({
   materials,
   sections = [],
@@ -196,66 +286,18 @@ export function FolderMaterialsList({
             ? "none"
             : pageMarks?.[item.id]?.read_status ?? "none";
           return (
-            <li key={item.id} className="group">
-              <div className="flex min-h-[44px] items-center justify-between gap-2 px-0 py-1 transition-colors hover:bg-[var(--bg-hover)]">
-                <button
-                  type="button"
-                  onClick={() => onSelectPage(item.id)}
-                  className="inline-flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-0 text-left text-sm leading-none text-[var(--text-primary)]"
-                >
-                  <PageIcon
-                    icon={item.icon}
-                    fallback={isSubFolder ? "folder" : "file"}
-                    className="h-4 w-4 shrink-0 text-[var(--accent)]"
-                  />
-                  <span className="truncate font-medium leading-snug underline decoration-[var(--border-subtle)] underline-offset-4 group-hover:decoration-[var(--accent)]">
-                    {item.title}
-                  </span>
-                  {isSubFolder && (
-                    <ChevronRight
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]/65 transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  )}
-                  {!item.is_published && (
-                    <span className="shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] leading-none text-[var(--text-secondary)]">
-                      Pribadi
-                    </span>
-                  )}
-                  {readStatus === "done" && (
-                    <span
-                      title="Sudah Dibaca"
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/12 px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--accent)]"
-                    >
-                      <CheckCircle2 className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                      <span className="hidden sm:inline">Selesai</span>
-                    </span>
-                  )}
-                  {readStatus === "reading" && (
-                    <span
-                      title="Sedang Dipelajari"
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] leading-none text-[var(--text-secondary)]"
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#F2994A]" aria-hidden="true" />
-                      <span className="hidden sm:inline">Dipelajari</span>
-                    </span>
-                  )}
-                </button>
-
-                {role === "admin" && (
-                  <MaterialRowMenu
-                    item={item}
-                    canMoveUp={idx > 0}
-                    canMoveDown={idx < rows.length - 1}
-                    onEdit={() => onEditMaterial(item)}
-                    onMoveUp={() => onMoveMaterial(rows, idx, "up")}
-                    onMoveDown={() => onMoveMaterial(rows, idx, "down")}
-                    onDelete={() => onDeleteMaterial(item)}
-                  />
-                )}
-              </div>
-            </li>
+            <MaterialRow
+              key={item.id}
+              item={item}
+              index={idx}
+              rows={rows}
+              role={role}
+              readStatus={readStatus}
+              onSelectPage={onSelectPage}
+              onEditMaterial={onEditMaterial}
+              onMoveMaterial={onMoveMaterial}
+              onDeleteMaterial={onDeleteMaterial}
+            />
           );
         })}
       </ul>

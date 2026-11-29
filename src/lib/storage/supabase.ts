@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { sanitizeTiptapDocument } from "@/lib/sanitize";
 import type { WorkspacePage } from "@/types/workspace";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
@@ -28,6 +29,18 @@ export function getSupabaseClient(): SupabaseClient | null {
   return supabaseInstance;
 }
 
+async function requireAuthenticatedClient(): Promise<SupabaseClient> {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error("Koneksi Supabase belum dikonfigurasi.");
+  }
+  const { data, error } = await client.auth.getSession();
+  if (error || !data.session?.access_token) {
+    throw new Error("Sesi Admin tidak aktif atau sudah kedaluwarsa. Silakan masuk kembali.");
+  }
+  return client;
+}
+
 export function buildSlug(title: string): string {
   const base = title
     .toLowerCase()
@@ -51,6 +64,7 @@ export async function fetchRemotePages(
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
 
+  // Strict public-only query filter for non-admin visitors (enforced alongside PostgreSQL RLS).
   if (!includeDrafts) {
     query = query.eq("is_published", true).is("deleted_at", null);
   }
@@ -66,14 +80,17 @@ export async function fetchRemotePages(
 export async function createRemotePage(
   page: Omit<WorkspacePage, "created_at" | "updated_at">
 ): Promise<WorkspacePage> {
-  const client = getSupabaseClient();
-  if (!client) {
-    throw new Error("Koneksi Supabase belum dikonfigurasi.");
-  }
+  const client = await requireAuthenticatedClient();
+  const safePage = {
+    ...page,
+    blocks: Array.isArray(page.blocks)
+      ? page.blocks
+      : sanitizeTiptapDocument(page.blocks),
+  };
 
   const { data, error } = await client
     .from("pages")
-    .insert(page)
+    .insert(safePage)
     .select(PAGE_COLUMNS)
     .single();
 
@@ -99,21 +116,33 @@ export async function updateRemotePage(
       | "is_published"
       | "deleted_at"
     >
-  >
+  >,
+  signal?: AbortSignal
 ): Promise<WorkspacePage> {
-  const client = getSupabaseClient();
-  if (!client) {
-    throw new Error("Koneksi Supabase belum dikonfigurasi.");
+  const client = await requireAuthenticatedClient();
+  const safePatch =
+    patch.blocks !== undefined && !Array.isArray(patch.blocks)
+      ? { ...patch, blocks: sanitizeTiptapDocument(patch.blocks) }
+      : patch;
+
+  let query = client
+    .from("pages")
+    .update(safePatch)
+    .eq("id", id)
+    .select(PAGE_COLUMNS);
+
+  if (signal) {
+    query = query.abortSignal(signal);
   }
 
-  const { data, error } = await client
-    .from("pages")
-    .update(patch)
-    .eq("id", id)
-    .select(PAGE_COLUMNS)
-    .single();
+  const { data, error } = await query.single();
 
   if (error || !data) {
+    if (signal?.aborted || error?.message?.toLowerCase().includes("abort")) {
+      const abortErr = new Error("Request dibatalkan.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
     throw new Error(`Gagal memperbarui halaman: ${error?.message ?? "Unknown"}`);
   }
 
@@ -121,11 +150,7 @@ export async function updateRemotePage(
 }
 
 export async function deleteRemotePagePermanently(id: string): Promise<void> {
-  const client = getSupabaseClient();
-  if (!client) {
-    throw new Error("Koneksi Supabase belum dikonfigurasi.");
-  }
-
+  const client = await requireAuthenticatedClient();
   const { error } = await client.from("pages").delete().eq("id", id);
   if (error) {
     throw new Error(`Gagal menghapus halaman permanen: ${error.message}`);

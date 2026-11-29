@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -63,9 +64,6 @@ import type {
   TiptapDocument,
   WorkspacePage,
 } from "@/types/workspace";
-import { AdminLoginModal } from "@/components/AdminLoginModal";
-import { BackupModal } from "@/components/BackupModal";
-import { CommandPalette } from "@/components/CommandPalette";
 import {
   blocksToMarkdown,
   collectSubtreeIds,
@@ -85,28 +83,79 @@ import {
   loadOfflinePagesSnapshot,
   saveOfflinePagesSnapshot,
 } from "@/lib/storage/offlineCache";
-import { BlockEditor } from "@/components/editor/BlockEditor";
 import { BLOCK_MENU_GROUPS } from "@/components/editor/BlockCatalog";
 import { MobileTocButton, type TocHeading } from "@/components/editor/HeadingMinibar";
 import {
   FolderMaterialsList,
   SiblingPageNav,
 } from "@/components/FolderMaterialsList";
-import { FolderSectionModal } from "@/components/FolderSectionModal";
 import {
   HomeDirectoryView,
   type HomeTab,
 } from "@/components/HomeDirectoryView";
-import { MaterialFormModal } from "@/components/MaterialFormModal";
 import { PageDisplayMenu } from "@/components/PageDisplayMenu";
-import { IconPickerModal, PageIcon } from "@/components/PageIcon";
+import { PageIcon } from "@/components/PageIcon";
 import { PageProperties } from "@/components/PageProperties";
-import { SidePeekDrawer } from "@/components/SidePeekDrawer";
-import { NetworkToolsModal } from "@/components/tools/NetworkToolsModal";
 import { TopPillToast } from "@/components/TopPillToast";
-import { TrashModal } from "@/components/TrashModal";
+
+const BlockEditor = dynamic(
+  () => import("@/components/editor/BlockEditor").then((m) => m.BlockEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="space-y-3 py-4" aria-live="polite" aria-label="Memuat editor">
+        <div className="shanz-skeleton h-6 w-2/3 rounded-[6px]" />
+        <div className="shanz-skeleton h-4 w-full rounded-[6px]" />
+        <div className="shanz-skeleton h-4 w-5/6 rounded-[6px]" />
+        <div className="shanz-skeleton h-20 w-full rounded-[8px]" />
+      </div>
+    ),
+  }
+);
+const AdminLoginModal = dynamic(
+  () => import("@/components/AdminLoginModal").then((m) => m.AdminLoginModal),
+  { ssr: false }
+);
+const BackupModal = dynamic(
+  () => import("@/components/BackupModal").then((m) => m.BackupModal),
+  { ssr: false }
+);
+const CommandPalette = dynamic(
+  () => import("@/components/CommandPalette").then((m) => m.CommandPalette),
+  { ssr: false }
+);
+const FolderSectionModal = dynamic(
+  () => import("@/components/FolderSectionModal").then((m) => m.FolderSectionModal),
+  { ssr: false }
+);
+const IconPickerModal = dynamic(
+  () => import("@/components/PageIcon").then((m) => m.IconPickerModal),
+  { ssr: false }
+);
+const MaterialFormModal = dynamic(
+  () => import("@/components/MaterialFormModal").then((m) => m.MaterialFormModal),
+  { ssr: false }
+);
+const NetworkToolsModal = dynamic(
+  () => import("@/components/tools/NetworkToolsModal").then((m) => m.NetworkToolsModal),
+  { ssr: false }
+);
+const SidePeekDrawer = dynamic(
+  () => import("@/components/SidePeekDrawer").then((m) => m.SidePeekDrawer),
+  { ssr: false }
+);
+const TrashModal = dynamic(
+  () => import("@/components/TrashModal").then((m) => m.TrashModal),
+  { ssr: false }
+);
 
 type LoadStatus = "loading" | "ready" | "error";
+type SaveState = "idle" | "saving" | "saved" | "error";
+type PageSyncPatch = Partial<
+  Pick<WorkspacePage, "title" | "content_md" | "blocks" | "cover_url">
+>;
+
+const CLOUD_SYNC_DEBOUNCE_MS = 700;
 
 const NEXT_READ_STATUS: Record<ReadStatus, ReadStatus> = {
   none: "reading",
@@ -167,19 +216,19 @@ export function WorkspaceShell() {
   const [pageMarks, setPageMarks] = useState<Record<string, PageMark>>({});
 
   const [status, setStatus] = useState<LoadStatus>("loading");
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [saveState, setSaveState] = useState<SaveState>("idle");
   const [isOffline, setIsOffline] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
   const saveTimersRef = useRef<Map<string, number>>(new Map());
-  const pendingPatchesRef = useRef<
-    Map<
-      string,
-      Partial<Pick<WorkspacePage, "title" | "content_md" | "blocks" | "cover_url">>
-    >
-  >(new Map());
+  const pendingPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
+  const failedPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
+  const saveAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const retryFailedCloudSavesRef = useRef<() => Promise<void>>(() =>
+    Promise.resolve()
+  );
   const inFlightCloudSavesRef = useRef<Set<Promise<void>>>(new Set());
   const pendingCloudSavesRef = useRef(0);
   const pagesRef = useRef<WorkspacePage[]>([]);
@@ -376,7 +425,9 @@ export function WorkspaceShell() {
 
     function handleOnline() {
       setIsOffline(false);
-      void syncFromSupabase(authRoleRef.current === "admin");
+      void retryFailedCloudSavesRef.current().finally(() => {
+        void syncFromSupabase(authRoleRef.current === "admin");
+      });
     }
     function handleOffline() {
       setIsOffline(true);
@@ -1112,17 +1163,22 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     const timers = saveTimersRef.current;
+    const controllers = saveAbortControllersRef.current;
     return () => {
       for (const timerId of timers.values()) {
         window.clearTimeout(timerId);
       }
       timers.clear();
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
     };
   }, []);
 
-  // Warn before closing tab while edits are still syncing to the database.
+  // Warn before closing tab while edits are still syncing or failed to sync.
   useEffect(() => {
-    if (saveState !== "saving") return;
+    if (saveState !== "saving" && saveState !== "error") return;
     function onBeforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = "";
@@ -1132,36 +1188,67 @@ export function WorkspaceShell() {
   }, [saveState]);
 
   const pushPagePatchToCloud = useCallback(
-    (
-      pageId: string,
-      patch: Partial<
-        Pick<WorkspacePage, "title" | "content_md" | "blocks" | "cover_url">
-      >
-    ): Promise<void> => {
+    (pageId: string, patch: PageSyncPatch): Promise<void> => {
       if (!isSupabaseConfigured()) {
-        if (saveTimersRef.current.size === 0 && pendingCloudSavesRef.current === 0) {
+        if (
+          saveTimersRef.current.size === 0 &&
+          pendingCloudSavesRef.current === 0 &&
+          failedPatchesRef.current.size === 0
+        ) {
           setSaveState("saved");
         }
         return Promise.resolve();
       }
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        failedPatchesRef.current.set(pageId, {
+          ...(failedPatchesRef.current.get(pageId) ?? {}),
+          ...patch,
+        });
+        setSaveState("error");
+        return Promise.resolve();
+      }
+
+      const previousController = saveAbortControllersRef.current.get(pageId);
+      if (previousController) {
+        previousController.abort();
+      }
+      const controller = new AbortController();
+      saveAbortControllersRef.current.set(pageId, controller);
+
       pendingCloudSavesRef.current += 1;
-      const promise = updateRemotePage(pageId, patch)
+      const promise = updateRemotePage(pageId, patch, controller.signal)
         .then((updated) => {
+          if (controller.signal.aborted) return;
+          failedPatchesRef.current.delete(pageId);
           void upsertCachedPage(updated);
         })
         .catch((error) => {
-          setSaveState("idle");
+          if (
+            controller.signal.aborted ||
+            (error instanceof Error && error.name === "AbortError")
+          ) {
+            return;
+          }
+          failedPatchesRef.current.set(pageId, {
+            ...(failedPatchesRef.current.get(pageId) ?? {}),
+            ...patch,
+          });
+          setSaveState("error");
           setErrorMessage(
             error instanceof Error
               ? error.message
-              : "Gagal menyinkronkan ke Cloud."
+              : "Gagal menyinkronkan ke Cloud. Klik status Gagal untuk mencoba lagi."
           );
         })
         .finally(() => {
+          if (saveAbortControllersRef.current.get(pageId) === controller) {
+            saveAbortControllersRef.current.delete(pageId);
+          }
           pendingCloudSavesRef.current = Math.max(0, pendingCloudSavesRef.current - 1);
           inFlightCloudSavesRef.current.delete(promise);
           if (saveTimersRef.current.size === 0 && pendingCloudSavesRef.current === 0) {
-            setSaveState((prev) => (prev === "saving" ? "saved" : prev));
+            setSaveState(failedPatchesRef.current.size > 0 ? "error" : "saved");
           }
         });
       inFlightCloudSavesRef.current.add(promise);
@@ -1170,17 +1257,38 @@ export function WorkspaceShell() {
     []
   );
 
+  const retryFailedCloudSaves = useCallback(async () => {
+    const failedEntries = Array.from(failedPatchesRef.current.entries());
+    if (failedEntries.length === 0) return;
+    failedPatchesRef.current.clear();
+    setErrorMessage(null);
+    setSaveState("saving");
+    await Promise.all(
+      failedEntries.map(([pageId, patch]) => pushPagePatchToCloud(pageId, patch))
+    );
+  }, [pushPagePatchToCloud]);
+  retryFailedCloudSavesRef.current = retryFailedCloudSaves;
+
   const flushPendingCloudSync = useCallback(async () => {
     const queued = Array.from(pendingPatchesRef.current.entries());
     pendingPatchesRef.current.clear();
-    for (const [pageId] of queued) {
+    const failed = Array.from(failedPatchesRef.current.entries());
+    failedPatchesRef.current.clear();
+
+    const combined = new Map<string, PageSyncPatch>();
+    for (const [pageId, patch] of failed) {
+      combined.set(pageId, patch);
+    }
+    for (const [pageId, patch] of queued) {
       const timerId = saveTimersRef.current.get(pageId);
       if (timerId) {
         window.clearTimeout(timerId);
         saveTimersRef.current.delete(pageId);
       }
+      combined.set(pageId, { ...(combined.get(pageId) ?? {}), ...patch });
     }
-    const newlyStarted = queued.map(([pageId, patch]) =>
+
+    const newlyStarted = Array.from(combined.entries()).map(([pageId, patch]) =>
       pushPagePatchToCloud(pageId, patch)
     );
     await Promise.all([
@@ -1190,18 +1298,21 @@ export function WorkspaceShell() {
   }, [pushPagePatchToCloud]);
 
   const scheduleCloudSync = useCallback(
-    (
-      pageId: string,
-      patch: Partial<
-        Pick<WorkspacePage, "title" | "content_md" | "blocks" | "cover_url">
-      >
-    ) => {
+    (pageId: string, patch: PageSyncPatch) => {
       setSaveState("saving");
-      const mergedPatch = {
+      const mergedPatch: PageSyncPatch = {
+        ...(failedPatchesRef.current.get(pageId) ?? {}),
         ...(pendingPatchesRef.current.get(pageId) ?? {}),
         ...patch,
       };
+      failedPatchesRef.current.delete(pageId);
       pendingPatchesRef.current.set(pageId, mergedPatch);
+
+      const activeController = saveAbortControllersRef.current.get(pageId);
+      if (activeController) {
+        activeController.abort();
+        saveAbortControllersRef.current.delete(pageId);
+      }
 
       const existingTimer = saveTimersRef.current.get(pageId);
       if (existingTimer) {
@@ -1214,7 +1325,7 @@ export function WorkspaceShell() {
         pendingPatchesRef.current.delete(pageId);
         if (!latestPatch) return;
         void pushPagePatchToCloud(pageId, latestPatch);
-      }, 450);
+      }, CLOUD_SYNC_DEBOUNCE_MS);
       saveTimersRef.current.set(pageId, timerId);
     },
     [pushPagePatchToCloud]
@@ -1554,28 +1665,42 @@ export function WorkspaceShell() {
             )}
 
             {auth.role === "admin" && activePage && saveState !== "idle" && (
-              <span
-                role="status"
-                aria-live="polite"
-                title={
-                  saveState === "saving"
-                    ? "Sedang menyimpan perubahan ke database..."
-                    : "Seluruh perubahan telah tersimpan"
-                }
-                className="hidden items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] sm:mr-1 sm:inline-flex sm:px-2.5"
-              >
-                {saveState === "saving" ? (
-                  <>
-                    <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
-                    <span className="hidden md:inline">Menyimpan...</span>
-                  </>
-                ) : (
-                  <>
-                    <Check className="h-3 w-3 text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
-                    <span className="hidden md:inline">Tersimpan</span>
-                  </>
-                )}
-              </span>
+              saveState === "error" ? (
+                <button
+                  type="button"
+                  onClick={() => void retryFailedCloudSaves()}
+                  aria-label="Gagal menyimpan perubahan. Klik untuk mencoba lagi."
+                  title="Gagal menyinkronkan ke database. Klik untuk mencoba lagi."
+                  className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-[var(--danger)]/45 bg-[var(--danger-bg)] px-2 py-1 text-[11px] font-medium text-[var(--danger)] transition-colors hover:opacity-90 sm:mr-1 sm:px-2.5"
+                >
+                  <AlertCircle className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                  <span>Gagal</span>
+                  <span className="hidden md:inline">• Coba lagi</span>
+                </button>
+              ) : (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  title={
+                    saveState === "saving"
+                      ? "Sedang menyimpan perubahan ke database..."
+                      : "Seluruh perubahan telah tersimpan"
+                  }
+                  className="hidden items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] sm:mr-1 sm:inline-flex sm:px-2.5"
+                >
+                  {saveState === "saving" ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
+                      <span className="hidden md:inline">Menyimpan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="h-3 w-3 text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
+                      <span className="hidden md:inline">Tersimpan</span>
+                    </>
+                  )}
+                </span>
+              )
             )}
 
             {auth.role === "admin" && activePage && (
@@ -2216,15 +2341,15 @@ export function WorkspaceShell() {
             folders={rootFolders}
             pageMarks={pageMarks}
             onChangeTab={setHomeTab}
-            onSelectPage={(id) => navigateToPage(id)}
-            onSidePeek={(folder) => setSidePeekPage(folder)}
+            onSelectPage={navigateToPage}
+            onSidePeek={setSidePeekPage}
             onCreateFolder={(title, isPublished) =>
               void handleCreateFolderInline(title, isPublished)
             }
             onReorderFolder={(group, idx, dir) =>
               void handleReorderFolder(group, idx, dir)
             }
-            onOpenIconPicker={(folder) => setIconPickerPage(folder)}
+            onOpenIconPicker={setIconPickerPage}
             onTogglePublish={(folder) =>
               void persistAdminPatch(
                 folder,
@@ -2239,128 +2364,143 @@ export function WorkspaceShell() {
         )}
       </main>
 
-      <SidePeekDrawer
-        page={sidePeekPage}
-        childPages={sidePeekChildPages}
-        onOpenFull={(id) => navigateToPage(id)}
-        onClose={() => setSidePeekPage(null)}
-      />
+      {sidePeekPage && (
+        <SidePeekDrawer
+          page={sidePeekPage}
+          childPages={sidePeekChildPages}
+          onOpenFull={(id) => navigateToPage(id)}
+          onClose={() => setSidePeekPage(null)}
+        />
+      )}
 
-      <TrashModal
-        open={trashModalOpen}
-        trashedPages={trashedPages}
-        onRestore={(page) => void handleRestoreFromTrash(page)}
-        onDeletePermanent={(page) => void handleDeletePermanent(page)}
-        onClose={() => setTrashModalOpen(false)}
-      />
+      {trashModalOpen && (
+        <TrashModal
+          open={trashModalOpen}
+          trashedPages={trashedPages}
+          onRestore={(page) => void handleRestoreFromTrash(page)}
+          onDeletePermanent={(page) => void handleDeletePermanent(page)}
+          onClose={() => setTrashModalOpen(false)}
+        />
+      )}
 
-      <AdminLoginModal
-        open={loginModalOpen}
-        onClose={() => setLoginModalOpen(false)}
-        onAuthenticated={handleAuthenticated}
-      />
+      {loginModalOpen && (
+        <AdminLoginModal
+          open={loginModalOpen}
+          onClose={() => setLoginModalOpen(false)}
+          onAuthenticated={handleAuthenticated}
+        />
+      )}
 
-      <CommandPalette
-        open={commandOpen}
-        pages={contentPages}
-        onSelectPage={(id) => navigateToPage(id)}
-        onClose={() => setCommandOpen(false)}
-      />
+      {commandOpen && (
+        <CommandPalette
+          open={commandOpen}
+          pages={contentPages}
+          onSelectPage={(id) => navigateToPage(id)}
+          onClose={() => setCommandOpen(false)}
+        />
+      )}
 
-      <MaterialFormModal
-        open={Boolean(materialModal)}
-        mode={materialModal?.mode ?? "create"}
-        kind={
-          materialModal?.mode === "create"
-            ? materialModal.kind
-            : materialModal?.mode === "edit" && isFolderPage(materialModal.page)
-              ? "folder"
-              : "file"
-        }
-        initialTitle={
-          materialModal?.mode === "edit" ? materialModal.page.title : ""
-        }
-        initialIcon={
-          materialModal?.mode === "edit"
-            ? materialModal.page.icon
-            : materialModal?.mode === "create" && materialModal.kind === "folder"
-              ? "lucide:Folder"
-              : "lucide:FileText"
-        }
-        sections={modalParentSections}
-        initialSectionId={
-          materialModal?.mode === "edit"
-            ? getItemGroupSectionId(materialModal.page) ?? ""
-            : ""
-        }
-        onSubmit={(title, icon, sectionId) => {
-          if (!materialModal) return;
-          if (materialModal.mode === "create") {
-            handleCreateMaterial(
-              materialModal.parentId,
-              materialModal.isPublished,
-              title,
-              icon,
-              materialModal.kind,
-              sectionId
-            );
-          } else {
-            const nextBlocks = mergePageDocMeta(materialModal.page.blocks, {
-              group_section_id: sectionId,
-            });
+      {materialModal && (
+        <MaterialFormModal
+          open={Boolean(materialModal)}
+          mode={materialModal.mode}
+          kind={
+            materialModal.mode === "create"
+              ? materialModal.kind
+              : isFolderPage(materialModal.page)
+                ? "folder"
+                : "file"
+          }
+          initialTitle={
+            materialModal.mode === "edit" ? materialModal.page.title : ""
+          }
+          initialIcon={
+            materialModal.mode === "edit"
+              ? materialModal.page.icon
+              : materialModal.kind === "folder"
+                ? "lucide:Folder"
+                : "lucide:FileText"
+          }
+          sections={modalParentSections}
+          initialSectionId={
+            materialModal.mode === "edit"
+              ? getItemGroupSectionId(materialModal.page) ?? ""
+              : ""
+          }
+          onSubmit={(title, icon, sectionId) => {
+            if (materialModal.mode === "create") {
+              handleCreateMaterial(
+                materialModal.parentId,
+                materialModal.isPublished,
+                title,
+                icon,
+                materialModal.kind,
+                sectionId
+              );
+            } else {
+              const nextBlocks = mergePageDocMeta(materialModal.page.blocks, {
+                group_section_id: sectionId,
+              });
+              void persistAdminPatch(
+                materialModal.page,
+                { title, icon, blocks: nextBlocks },
+                `"${title}" diperbarui.`
+              );
+            }
+          }}
+          onClose={() => setMaterialModal(null)}
+        />
+      )}
+
+      {sectionModal && (
+        <FolderSectionModal
+          open={Boolean(sectionModal)}
+          mode={sectionModal.mode}
+          initialTitle={
+            sectionModal.mode === "edit" ? sectionModal.section.title : ""
+          }
+          onSubmit={(title) => {
+            if (sectionModal.mode === "create") {
+              void handleCreateFolderSection(title);
+            } else {
+              void handleRenameFolderSection(sectionModal.section, title);
+            }
+          }}
+          onClose={() => setSectionModal(null)}
+        />
+      )}
+
+      {iconPickerPage && (
+        <IconPickerModal
+          open={Boolean(iconPickerPage)}
+          currentIcon={iconPickerPage.icon ?? null}
+          onSelect={(icon) => {
             void persistAdminPatch(
-              materialModal.page,
-              { title, icon, blocks: nextBlocks },
-              `"${title}" diperbarui.`
+              iconPickerPage,
+              { icon },
+              `Ikon "${iconPickerPage.title}" diperbarui.`
             );
-          }
-        }}
-        onClose={() => setMaterialModal(null)}
-      />
+          }}
+          onClose={() => setIconPickerPage(null)}
+        />
+      )}
 
-      <FolderSectionModal
-        open={Boolean(sectionModal)}
-        mode={sectionModal?.mode ?? "create"}
-        initialTitle={
-          sectionModal?.mode === "edit" ? sectionModal.section.title : ""
-        }
-        onSubmit={(title) => {
-          if (!sectionModal) return;
-          if (sectionModal.mode === "create") {
-            void handleCreateFolderSection(title);
-          } else {
-            void handleRenameFolderSection(sectionModal.section, title);
-          }
-        }}
-        onClose={() => setSectionModal(null)}
-      />
+      {backupModalOpen && (
+        <BackupModal
+          open={backupModalOpen}
+          pages={pages}
+          activePage={activePage}
+          onRestorePages={handleRestoreBackupPages}
+          onClose={() => setBackupModalOpen(false)}
+        />
+      )}
 
-      <IconPickerModal
-        open={Boolean(iconPickerPage)}
-        currentIcon={iconPickerPage?.icon ?? null}
-        onSelect={(icon) => {
-          if (!iconPickerPage) return;
-          void persistAdminPatch(
-            iconPickerPage,
-            { icon },
-            `Ikon "${iconPickerPage.title}" diperbarui.`
-          );
-        }}
-        onClose={() => setIconPickerPage(null)}
-      />
-
-      <BackupModal
-        open={backupModalOpen}
-        pages={pages}
-        activePage={activePage}
-        onRestorePages={handleRestoreBackupPages}
-        onClose={() => setBackupModalOpen(false)}
-      />
-
-      <NetworkToolsModal
-        open={toolsModalOpen}
-        onClose={() => setToolsModalOpen(false)}
-      />
+      {toolsModalOpen && (
+        <NetworkToolsModal
+          open={toolsModalOpen}
+          onClose={() => setToolsModalOpen(false)}
+        />
+      )}
 
       <TopPillToast
         message={syncMessage}
