@@ -139,9 +139,9 @@ const CALLOUT_THEMES: Array<{
 ];
 
 const TEXT_BLOCK_STYLE: Record<string, string> = {
-  heading1: "font-editorial text-[1.75rem] font-medium leading-[1.25]",
-  heading2: "font-editorial text-[1.375rem] font-medium leading-[1.3]",
-  heading3: "text-[1.125rem] font-semibold leading-[1.35]",
+  heading1: "font-editorial pt-3 text-[1.75rem] font-medium leading-[1.25] tracking-tight",
+  heading2: "font-editorial pt-2 text-[1.375rem] font-medium leading-[1.3] tracking-tight",
+  heading3: "pt-1 text-[1.125rem] font-semibold leading-[1.35]",
   paragraph: "leading-[1.75]",
   quote: "leading-[1.7] text-[var(--text-secondary)]",
   callout: "leading-[1.7]",
@@ -359,18 +359,75 @@ export function BlockEditor({
 
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
+  const pendingCommitTimerRef = useRef<number | null>(null);
+  const pendingCommitBlocksRef = useRef<EditorBlock[] | null>(null);
+  const onSaveContentRef = useRef(onSaveContent);
+  onSaveContentRef.current = onSaveContent;
+  const pageMetaRef = useRef(page.blocks);
+  pageMetaRef.current = page.blocks;
+  const pageIdRef = useRef(page.id);
+  pageIdRef.current = page.id;
+
+  const flushCommitToParent = useCallback((next: EditorBlock[]) => {
+    if (pendingCommitTimerRef.current !== null) {
+      window.clearTimeout(pendingCommitTimerRef.current);
+      pendingCommitTimerRef.current = null;
+    }
+    pendingCommitBlocksRef.current = null;
+    const existingMeta = !Array.isArray(pageMetaRef.current)
+      ? pageMetaRef.current?.meta
+      : undefined;
+    onSaveContentRef.current(
+      pageIdRef.current,
+      serializeBlocksToDoc(next, existingMeta),
+      blocksToPlainText(next)
+    );
+  }, []);
+
+  // Flush any debounced keystroke edits cleanly on unmount or page switch.
+  useEffect(() => {
+    return () => {
+      if (pendingCommitTimerRef.current !== null) {
+        window.clearTimeout(pendingCommitTimerRef.current);
+        pendingCommitTimerRef.current = null;
+      }
+      const pending = pendingCommitBlocksRef.current;
+      if (pending) {
+        pendingCommitBlocksRef.current = null;
+        const existingMeta = !Array.isArray(pageMetaRef.current)
+          ? pageMetaRef.current?.meta
+          : undefined;
+        onSaveContentRef.current(
+          pageIdRef.current,
+          serializeBlocksToDoc(pending, existingMeta),
+          blocksToPlainText(pending)
+        );
+      }
+    };
+  }, []);
 
   const commitBlocks = useCallback(
-    (next: EditorBlock[]) => {
+    (next: EditorBlock[], immediate = true) => {
       setBlocks(next);
-      const existingMeta = !Array.isArray(page.blocks) ? page.blocks?.meta : undefined;
-      onSaveContent(
-        page.id,
-        serializeBlocksToDoc(next, existingMeta),
-        blocksToPlainText(next)
-      );
+      if (immediate) {
+        flushCommitToParent(next);
+        return;
+      }
+      // Debounce high-frequency text typing so WorkspaceShell header/meta stay 60fps.
+      pendingCommitBlocksRef.current = next;
+      if (pendingCommitTimerRef.current !== null) {
+        window.clearTimeout(pendingCommitTimerRef.current);
+      }
+      pendingCommitTimerRef.current = window.setTimeout(() => {
+        pendingCommitTimerRef.current = null;
+        const latest = pendingCommitBlocksRef.current;
+        pendingCommitBlocksRef.current = null;
+        if (latest) {
+          flushCommitToParent(latest);
+        }
+      }, 220);
     },
-    [onSaveContent, page.blocks, page.id]
+    [flushCommitToParent]
   );
 
   const headings: TocHeading[] = useMemo(() => {
@@ -787,8 +844,11 @@ export function BlockEditor({
     [isAdmin, pendingUploadFiles, commitBlocks, onNotify]
   );
 
-  function updateBlock(blockId: string, patch: Partial<EditorBlock>) {
-    commitBlocks(blocks.map((b) => (b.id === blockId ? { ...b, ...patch } : b)));
+  function updateBlock(blockId: string, patch: Partial<EditorBlock>, immediate = false) {
+    commitBlocks(
+      blocksRef.current.map((b) => (b.id === blockId ? { ...b, ...patch } : b)),
+      immediate
+    );
   }
 
   function setToggleOpenState(blockId: string, nextOpen: boolean) {
@@ -1072,7 +1132,7 @@ export function BlockEditor({
           No materi yet
         </p>
       ) : (
-        <div className="space-y-3 pt-2">
+        <div className="space-y-3.5 pt-2">
           {(() => {
             const toggleBlocks = blocks.filter((b) => b.type === "toggle");
             if (toggleBlocks.length <= 1) return null;
@@ -1520,6 +1580,9 @@ export function BlockEditor({
                             );
                             if ((block.text ?? "").trim().length > 0) {
                               setEditingBlockId(null);
+                            }
+                            if (pendingCommitBlocksRef.current) {
+                              flushCommitToParent(pendingCommitBlocksRef.current);
                             }
                           }}
                           onKeyDown={(e) => {

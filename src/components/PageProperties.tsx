@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Clock } from "lucide-react";
 
 export interface ReadingMeta {
@@ -28,7 +28,7 @@ export function formatNotionTimestamp(iso: string): string {
   });
 }
 
-export function PageProperties({
+export const PageProperties = memo(function PageProperties({
   updatedAt,
   readingMeta,
   extra,
@@ -59,4 +59,4 @@ export function PageProperties({
       {action && <div className="print-hidden">{action}</div>}
     </div>
   );
-}
+});

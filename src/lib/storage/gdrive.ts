@@ -140,7 +140,13 @@ export async function requestGDriveAccessToken(): Promise<string> {
     );
   }
 
-  const response = await fetch(tokenUrl, { method: "POST" });
+  const response = await fetch(tokenUrl, {
+    method: "POST",
+    signal:
+      typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+        ? AbortSignal.timeout(15_000)
+        : undefined,
+  });
   const data = (await response.json().catch(() => ({}))) as GoogleTokenResponse;
 
   if (!response.ok || !data.access_token) {
@@ -311,6 +317,10 @@ export async function listDriveSubfolders(
     `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
+      signal:
+        typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+          ? AbortSignal.timeout(15_000)
+          : undefined,
     }
   );
 

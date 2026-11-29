@@ -33,9 +33,7 @@ import {
   TABLE_SCALE_OPTIONS,
 } from "@/components/editor/SpecialBlocks";
 
-/* ============================================================================
- * 1. Dynamic IP Allocation Table Block (IPv4 / IPv6 / Dual-Stack)
- * ============================================================================ */
+// Dynamic IP allocation table block (IPv4 / IPv6 / Dual-Stack).
 
 const IP_TABLE_HEADERS: Record<IpTableMode, string[]> = {
   ipv4: [
@@ -622,9 +620,7 @@ export function IpTableBlockView({
   );
 }
 
-/* ============================================================================
- * 2. Diff / Troubleshooting Comparison Block (Salah vs Benar)
- * ============================================================================ */
+// Troubleshooting diff comparison block (Salah vs Benar).
 
 const DIFF_SYNTAX_OPTIONS = [
   { value: "cisco", label: "Cisco" },
@@ -849,9 +845,7 @@ export function DiffComparisonBlockView({
   );
 }
 
-/* ============================================================================
- * 3. Interactive Diagnostic Checklist Block (localStorage per device)
- * ============================================================================ */
+// 3. Interactive Diagnostic Checklist Block (localStorage per device)
 
 export function DiagnosticChecklistBlockView({
   block,

@@ -425,7 +425,7 @@ interface SiblingPageNavProps {
   onSelectPage: (pageId: string) => void;
 }
 
-export function SiblingPageNav({
+export const SiblingPageNav = memo(function SiblingPageNav({
   prevPage,
   nextPage,
   onSelectPage,
@@ -488,4 +488,4 @@ export function SiblingPageNav({
       )}
     </nav>
   );
-}
+});

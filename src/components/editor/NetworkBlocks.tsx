@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Check, Copy, Cpu, Network, Terminal, WrapText } from "lucide-react";
 import type {
   EditorBlock,
@@ -45,7 +45,7 @@ const PLATFORM_TABS: Array<{
   },
 ];
 
-export function MultiPlatformConfigBlockView({
+export const MultiPlatformConfigBlockView = memo(function MultiPlatformConfigBlockView({
   block,
   isAdmin,
   onChange,
@@ -56,7 +56,16 @@ export function MultiPlatformConfigBlockView({
 }) {
   const [activeTab, setActiveTab] = useState<PlatformKey>("cisco");
   const [copiedTab, setCopiedTab] = useState<PlatformKey | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const wordWrap = Boolean(block.wrap);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const platforms: MultiPlatformSnippets = {
     cisco: block.platforms?.cisco ?? "",
@@ -73,16 +82,20 @@ export function MultiPlatformConfigBlockView({
     try {
       await navigator.clipboard?.writeText(activeCode);
       setCopiedTab(activeTab);
-      window.setTimeout(() => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
         setCopiedTab((prev) => (prev === activeTab ? null : prev));
-      }, 1600);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       // Ignore clipboard denials.
     }
   }
 
   return (
-    <div className="my-2 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[#191816] text-[#f1ede4]">
+    <div className="my-3 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[#191816] text-[#f1ede4]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#201e1b] px-2.5 py-1.5">
         <div role="tablist" aria-label="Pilih platform konfigurasi" className="flex flex-wrap items-center gap-1">
           {PLATFORM_TABS.map((tab) => {
@@ -96,7 +109,7 @@ export function MultiPlatformConfigBlockView({
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => setActiveTab(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                   isSelected
                     ? tab.activeClass
                     : "border-transparent text-[#b8b1a3] hover:bg-white/8 hover:text-[#f1ede4]"
@@ -112,7 +125,7 @@ export function MultiPlatformConfigBlockView({
           })}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="print-hidden flex items-center gap-1.5">
           {isAdmin && (
             <button
               type="button"
@@ -171,9 +184,9 @@ export function MultiPlatformConfigBlockView({
       />
     </div>
   );
-}
+});
 
-export function LabStepBlockView({
+export const LabStepBlockView = memo(function LabStepBlockView({
   block,
   stepNumber,
   isAdmin,
@@ -202,7 +215,7 @@ export function LabStepBlockView({
   }, [textValue, isAdmin]);
 
   return (
-    <div className="my-2 rounded-[10px] border border-[var(--border-subtle)] border-l-[3px] border-l-[var(--accent)] bg-[var(--bg-surface)]/75 px-4 py-3.5">
+    <div className="my-3 rounded-[10px] border border-[var(--border-subtle)] border-l-[3px] border-l-[var(--accent)] bg-[var(--bg-surface)]/75 px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-2.5">
         <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent)] px-2.5 py-0.5 font-code text-[11px] font-semibold tracking-wide text-[var(--accent-contrast)]">
           {stepBadge}
@@ -215,10 +228,10 @@ export function LabStepBlockView({
             onChange={(e) => onChange({ title: e.target.value })}
             placeholder="Judul langkah praktikum (mis. Konfigurasi IP Interface)..."
             aria-label={`Judul ${stepBadge}`}
-            className="min-w-[180px] flex-1 bg-transparent text-sm font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none sm:text-[15px]"
+            className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none sm:text-[15px]"
           />
         ) : (
-          <h4 className="min-w-0 flex-1 text-sm font-semibold text-[var(--text-primary)] sm:text-[15px]">
+          <h4 className="min-w-0 flex-1 break-words text-sm font-semibold text-[var(--text-primary)] sm:text-[15px]">
             {block.title?.trim() || stepBadge}
           </h4>
         )}
@@ -250,4 +263,4 @@ export function LabStepBlockView({
       </div>
     </div>
   );
-}
+});

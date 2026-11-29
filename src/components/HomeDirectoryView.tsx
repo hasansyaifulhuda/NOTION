@@ -286,7 +286,7 @@ const FolderRow = memo(function FolderRow({
   );
 });
 
-export function HomeDirectoryView({
+export const HomeDirectoryView = memo(function HomeDirectoryView({
   role,
   activeTab,
   loading,
@@ -489,4 +489,4 @@ export function HomeDirectoryView({
       )}
     </section>
   );
-}
+});

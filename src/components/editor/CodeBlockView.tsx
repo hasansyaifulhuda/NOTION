@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Check,
   Code2,
@@ -87,7 +87,7 @@ const TERMINAL_PRESETS: Record<TerminalPresetKey, TerminalPreset> = {
   },
 };
 
-export function HighlightedCodeSurface({
+export const HighlightedCodeSurface = memo(function HighlightedCodeSurface({
   code,
   language,
   isAdmin,
@@ -206,7 +206,7 @@ export function HighlightedCodeSurface({
       </div>
     </div>
   );
-}
+});
 
 function MermaidDiagramPreview({ code }: { code: string }) {
   const uniqueId = useId().replace(/:/g, "");
@@ -409,7 +409,7 @@ function getTerminalKind(lang: string): TerminalPresetKey | null {
   return null;
 }
 
-export function CodeBlockView({
+export const CodeBlockView = memo(function CodeBlockView({
   block,
   isAdmin,
   onChange,
@@ -614,4 +614,4 @@ export function CodeBlockView({
       )}
     </div>
   );
-}
+});

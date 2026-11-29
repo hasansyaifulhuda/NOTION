@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Copy,
@@ -66,7 +66,7 @@ const FONT_SIZE_OPTIONS: Array<{ value: PageFontSize; label: string }> = [
   { value: "lg", label: "Besar" },
 ];
 
-export function PageDisplayMenu({
+export const PageDisplayMenu = memo(function PageDisplayMenu({
   role,
   hasActivePage,
   fontFamily,
@@ -489,4 +489,4 @@ export function PageDisplayMenu({
       )}
     </div>
   );
-}
+});

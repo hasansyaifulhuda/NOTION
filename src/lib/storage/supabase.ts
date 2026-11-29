@@ -7,6 +7,41 @@ const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
 const PAGE_COLUMNS =
   "id, parent_id, slug, title, icon, cover_url, content_md, blocks, position, is_published, deleted_at, created_at, updated_at";
+const REQUEST_TIMEOUT_MS = 15_000;
+
+function createTimeoutController(externalSignal?: AbortSignal): {
+  signal: AbortSignal;
+  timedOut: () => boolean;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  let didTimeout = false;
+
+  const timer = globalThis.setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    timedOut: () => didTimeout,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
+    },
+  };
+}
 
 let supabaseInstance: SupabaseClient | null = null;
 
@@ -69,12 +104,19 @@ export async function fetchRemotePages(
     query = query.eq("is_published", true).is("deleted_at", null);
   }
 
-  const { data, error } = await query;
-  if (error) {
-    throw new Error(`Gagal memuat halaman dari Database: ${error.message}`);
+  const req = createTimeoutController();
+  try {
+    const { data, error } = await query.abortSignal(req.signal);
+    if (error) {
+      if (req.timedOut()) {
+        throw new Error("Koneksi ke database terlalu lambat (timeout).");
+      }
+      throw new Error(`Gagal memuat halaman dari Database: ${error.message}`);
+    }
+    return (data ?? []) as WorkspacePage[];
+  } finally {
+    req.cleanup();
   }
-
-  return (data ?? []) as WorkspacePage[];
 }
 
 export async function createRemotePage(
@@ -125,28 +167,32 @@ export async function updateRemotePage(
       ? { ...patch, blocks: sanitizeTiptapDocument(patch.blocks) }
       : patch;
 
-  let query = client
-    .from("pages")
-    .update(safePatch)
-    .eq("id", id)
-    .select(PAGE_COLUMNS);
+  const req = createTimeoutController(signal);
+  try {
+    const { data, error } = await client
+      .from("pages")
+      .update(safePatch)
+      .eq("id", id)
+      .select(PAGE_COLUMNS)
+      .abortSignal(req.signal)
+      .single();
 
-  if (signal) {
-    query = query.abortSignal(signal);
-  }
-
-  const { data, error } = await query.single();
-
-  if (error || !data) {
-    if (signal?.aborted || error?.message?.toLowerCase().includes("abort")) {
-      const abortErr = new Error("Request dibatalkan.");
-      abortErr.name = "AbortError";
-      throw abortErr;
+    if (error || !data) {
+      if (req.timedOut()) {
+        throw new Error("Waktu penyimpanan ke database habis (timeout).");
+      }
+      if (signal?.aborted || error?.message?.toLowerCase().includes("abort")) {
+        const abortErr = new Error("Request dibatalkan.");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      throw new Error(`Gagal memperbarui halaman: ${error?.message ?? "Unknown"}`);
     }
-    throw new Error(`Gagal memperbarui halaman: ${error?.message ?? "Unknown"}`);
-  }
 
-  return data as WorkspacePage;
+    return data as WorkspacePage;
+  } finally {
+    req.cleanup();
+  }
 }
 
 export async function deleteRemotePagePermanently(id: string): Promise<void> {

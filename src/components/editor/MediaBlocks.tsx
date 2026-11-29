@@ -26,9 +26,7 @@ import { renderMermaidSvg } from "@/lib/mermaidRender";
 import { parseVideoSource, type VideoOrientation } from "@/lib/videoEmbed";
 import type { AsciiArtData, EditorBlock } from "@/types/workspace";
 
-/* ============================================================================
- * 1. Universal Video Player Block (YouTube, Shorts, TikTok, IG, Vimeo, Drive, MP4)
- * ============================================================================ */
+// Universal video player block (YouTube, Shorts, TikTok, IG, Vimeo, Drive, MP4).
 
 export function VideoBlockView({
   block,
@@ -275,9 +273,7 @@ export function VideoBlockView({
   );
 }
 
-/* ============================================================================
- * 2. Special Symbol & ASCII Art Block
- * ============================================================================ */
+// 2. Special Symbol & ASCII Art Block
 
 const QUICK_SYMBOLS = [
   "→",
@@ -602,9 +598,7 @@ export function AsciiSymbolBlockView({
   );
 }
 
-/* ============================================================================
- * 3. Interactive Mermaid Topology & Flowchart Live Diagram Block
- * ============================================================================ */
+// 3. Interactive Mermaid Topology & Flowchart Live Diagram Block
 
 const MERMAID_PRESETS: Array<{ label: string; code: string }> = [
   {

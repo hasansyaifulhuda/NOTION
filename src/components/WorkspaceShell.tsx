@@ -237,6 +237,7 @@ export function WorkspaceShell() {
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const lastSyncAtRef = useRef(0);
+  const pageSyncSeqRef = useRef<Map<string, number>>(new Map());
   const saveTimersRef = useRef<Map<string, number>>(new Map());
   const pendingPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
   const failedPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
@@ -1291,7 +1292,7 @@ export function WorkspaceShell() {
   }, [saveState]);
 
   const pushPagePatchToCloud = useCallback(
-    (pageId: string, patch: PageSyncPatch): Promise<void> => {
+    (pageId: string, patch: PageSyncPatch, expectedSeq?: number): Promise<void> => {
       if (!isSupabaseConfigured()) {
         if (
           saveTimersRef.current.size === 0 &&
@@ -1318,11 +1319,14 @@ export function WorkspaceShell() {
       }
       const controller = new AbortController();
       saveAbortControllersRef.current.set(pageId, controller);
+      const seq = expectedSeq ?? (pageSyncSeqRef.current.get(pageId) ?? 0);
 
       pendingCloudSavesRef.current += 1;
       const promise = updateRemotePage(pageId, patch, controller.signal)
         .then((updated) => {
           if (controller.signal.aborted) return;
+          // Guard against stale response overwriting a newer local edit in IndexedDB.
+          if ((pageSyncSeqRef.current.get(pageId) ?? 0) !== seq) return;
           failedPatchesRef.current.delete(pageId);
           void upsertCachedPage(updated);
         })
@@ -1338,11 +1342,6 @@ export function WorkspaceShell() {
             ...patch,
           });
           setSaveState("error");
-          setErrorMessage(
-            error instanceof Error
-              ? error.message
-              : "Gagal menyinkronkan ke Cloud. Klik status Gagal untuk mencoba lagi."
-          );
         })
         .finally(() => {
           if (saveAbortControllersRef.current.get(pageId) === controller) {
@@ -1403,6 +1402,9 @@ export function WorkspaceShell() {
   const scheduleCloudSync = useCallback(
     (pageId: string, patch: PageSyncPatch) => {
       setSaveState("saving");
+      const nextSeq = (pageSyncSeqRef.current.get(pageId) ?? 0) + 1;
+      pageSyncSeqRef.current.set(pageId, nextSeq);
+
       const mergedPatch: PageSyncPatch = {
         ...(failedPatchesRef.current.get(pageId) ?? {}),
         ...(pendingPatchesRef.current.get(pageId) ?? {}),
@@ -1427,7 +1429,7 @@ export function WorkspaceShell() {
         const latestPatch = pendingPatchesRef.current.get(pageId);
         pendingPatchesRef.current.delete(pageId);
         if (!latestPatch) return;
-        void pushPagePatchToCloud(pageId, latestPatch);
+        void pushPagePatchToCloud(pageId, latestPatch, nextSeq);
       }, CLOUD_SYNC_DEBOUNCE_MS);
       saveTimersRef.current.set(pageId, timerId);
     },

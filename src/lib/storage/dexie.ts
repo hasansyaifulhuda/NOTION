@@ -57,42 +57,62 @@ export async function getCachedPages(
   const db = getDb();
   if (!db) return [];
 
-  const all = await db.pages.orderBy("position").toArray();
-  return includeDrafts
-    ? all
-    : all.filter((page) => page.is_published && !page.deleted_at);
+  try {
+    const all = await db.pages.orderBy("position").toArray();
+    return includeDrafts
+      ? all
+      : all.filter((page) => page.is_published && !page.deleted_at);
+  } catch {
+    return [];
+  }
 }
 
 export async function replaceCachedPages(pages: WorkspacePage[]): Promise<void> {
   const db = getDb();
   if (!db) return;
 
-  await db.transaction("rw", db.pages, async () => {
-    await db.pages.clear();
-    if (pages.length > 0) {
-      await db.pages.bulkPut(pages);
-    }
-  });
+  try {
+    await db.transaction("rw", db.pages, async () => {
+      await db.pages.clear();
+      if (pages.length > 0) {
+        await db.pages.bulkPut(pages);
+      }
+    });
+  } catch {
+    // Ignore IndexedDB quota or private-browsing failures.
+  }
 }
 
 export async function upsertCachedPage(page: WorkspacePage): Promise<void> {
   const db = getDb();
   if (!db) return;
-  await db.pages.put(page);
+  try {
+    await db.pages.put(page);
+  } catch {
+    // Ignore IndexedDB quota or private-browsing failures.
+  }
 }
 
 export async function removeCachedPage(id: string): Promise<void> {
   const db = getDb();
   if (!db) return;
-  await db.pages.delete(id);
+  try {
+    await db.pages.delete(id);
+  } catch {
+    // Ignore IndexedDB errors.
+  }
 }
 
 export async function getDevicePreference(key: string): Promise<string | null> {
   const db = getDb();
   if (!db) return null;
 
-  const entry = await db.device_preferences.get(key);
-  return entry?.value ?? null;
+  try {
+    const entry = await db.device_preferences.get(key);
+    return entry?.value ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function setDevicePreference(
@@ -102,23 +122,31 @@ export async function setDevicePreference(
   const db = getDb();
   if (!db) return;
 
-  await db.device_preferences.put({
-    key,
-    value,
-    updated_at: new Date().toISOString(),
-  });
+  try {
+    await db.device_preferences.put({
+      key,
+      value,
+      updated_at: new Date().toISOString(),
+    });
+  } catch {
+    // Ignore IndexedDB quota or private-browsing failures.
+  }
 }
 
 export async function getAllPageMarks(): Promise<Record<string, PageMark>> {
   const db = getDb();
   if (!db) return {};
 
-  const rows = await db.page_marks.toArray();
-  const map: Record<string, PageMark> = {};
-  for (const row of rows) {
-    map[row.page_id] = row;
+  try {
+    const rows = await db.page_marks.toArray();
+    const map: Record<string, PageMark> = {};
+    for (const row of rows) {
+      map[row.page_id] = row;
+    }
+    return map;
+  } catch {
+    return {};
   }
-  return map;
 }
 
 export async function upsertPageMark(
@@ -126,7 +154,12 @@ export async function upsertPageMark(
   patch: Partial<Omit<PageMark, "page_id" | "updated_at">>
 ): Promise<PageMark> {
   const db = getDb();
-  const existing = db ? await db.page_marks.get(pageId) : undefined;
+  let existing: PageMark | undefined;
+  try {
+    existing = db ? await db.page_marks.get(pageId) : undefined;
+  } catch {
+    existing = undefined;
+  }
   const next: PageMark = {
     ...(existing ?? createDefaultPageMark(pageId)),
     ...patch,
@@ -135,7 +168,11 @@ export async function upsertPageMark(
   };
 
   if (db) {
-    await db.page_marks.put(next);
+    try {
+      await db.page_marks.put(next);
+    } catch {
+      // Ignore IndexedDB quota or private-browsing failures.
+    }
   }
   return next;
 }
