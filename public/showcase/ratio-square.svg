@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <rect width="400" height="400" fill="#F2F0EB"/>
+  <rect x="18" y="18" width="364" height="364" rx="14" fill="#FAF9F6" stroke="#D9D5CC" stroke-width="2"/>
+  <circle cx="200" cy="156" r="56" fill="#C96442" fill-opacity="0.14" stroke="#C96442" stroke-width="2.5"/>
+  <rect x="168" y="138" width="64" height="36" rx="6" fill="#C96442"/>
+  <circle cx="182" cy="156" r="4" fill="#FAF9F6"/>
+  <circle cx="196" cy="156" r="4" fill="#FAF9F6"/>
+  <circle cx="210" cy="156" r="4" fill="#FAF9F6"/>
+  <text x="200" y="256" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="600" fill="#2C2A27">Router Core 1:1</text>
+  <text x="200" y="286" text-anchor="middle" font-family="ui-monospace, monospace" font-size="14" fill="#6B675E">400 x 400 px (Square)</text>
+  <text x="200" y="330" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="#8C867B">Uji Sejajar Rata Tinggi (Zero Crop)</text>
+</svg>

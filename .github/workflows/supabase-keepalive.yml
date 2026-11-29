@@ -1,0 +1,39 @@
+name: Supabase Keep-Alive (Every 5 Days)
+
+on:
+  schedule:
+    # Run every 5 days at 02:00 UTC to keep Supabase Free Tier active.
+    - cron: "0 2 */5 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_ANON_KEY}" ]; then
+            echo "Missing SUPABASE_URL or SUPABASE_ANON_KEY repository secret." >&2
+            exit 1
+          fi
+
+          HTTP_CODE=$(curl -sS -o /tmp/supabase_keepalive.txt -w "%{http_code}" \
+            -X GET "${SUPABASE_URL%/}/rest/v1/pages?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+
+          if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+            echo "Supabase keep-alive failed (HTTP ${HTTP_CODE}):" >&2
+            cat /tmp/supabase_keepalive.txt >&2
+            exit 1
+          fi
+
+          echo "Supabase keep-alive succeeded (HTTP ${HTTP_CODE}) at $(date -u +"%Y-%m-%dT%H:%M:%SZ")."

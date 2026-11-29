@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+
+    <linearGradient id="grad-tech-top" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06d6a0" />
+      <stop offset="50%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+
+
+    <linearGradient id="grad-tech-bottom" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00d2ff" />
+      <stop offset="50%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+
+
+    <filter id="soft-depth" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#020617" flood-opacity="0.55" />
+    </filter>
+  </defs>
+
+
+  <g filter="url(#soft-depth)">
+
+
+    <path d="M 315 125 C 210 125, 137 170, 137 256 C 137 290, 155 315, 185 315 C 200 315, 205 295, 205 285 C 205 240, 240 215, 305 215 C 330 215, 350 205, 350 185 C 350 150, 315 125, 315 125 Z" fill="url(#grad-tech-top)" />
+
+    <circle cx="270" cy="155" r="14" fill="#06d6a0" />
+    <circle cx="370" cy="135" r="16" fill="#00d2ff" />
+    <circle cx="320" cy="190" r="18" fill="#059669" />
+    <line x1="270" y1="155" x2="320" y2="190" stroke="#06b6d4" stroke-width="6" stroke-linecap="round" />
+    <line x1="320" y1="190" x2="370" y2="135" stroke="#059669" stroke-width="6" stroke-linecap="round" />
+
+
+    <path d="M 230 240 L 210 256 L 230 272" fill="none" stroke="#06d6a0" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M 255 240 L 275 256 L 255 272" fill="none" stroke="#00d2ff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+    <line x1="285" y1="271" x2="305" y2="271" stroke="#2563eb" stroke-width="8" stroke-linecap="round" />
+
+
+
+    <path d="M 205 385 C 305 385, 375 345, 375 256 C 375 225, 355 200, 325 200 C 310 200, 305 215, 305 225 C 305 270, 270 295, 205 295 C 180 295, 162 305, 162 325 C 162 360, 205 385, 205 385 Z" fill="url(#grad-tech-bottom)" />
+
+    <circle cx="180" cy="315" r="18" fill="#00d2ff" />
+    <circle cx="140" cy="370" r="14" fill="#059669" />
+    <circle cx="230" cy="345" r="12" fill="#2563eb" />
+    <line x1="180" y1="315" x2="140" y2="370" stroke="#00d2ff" stroke-width="6" stroke-linecap="round" />
+    <line x1="140" y1="370" x2="230" y2="345" stroke="#059669" stroke-width="6" stroke-linecap="round" />
+  </g>
+</svg>

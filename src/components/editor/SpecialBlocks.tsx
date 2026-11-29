@@ -1,0 +1,885 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  File,
+  FileArchive,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Globe,
+  Link2,
+  Loader2,
+  Maximize2,
+  Pencil,
+  RefreshCw,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { extractDriveFileId } from "@/lib/blocks";
+import {
+  normalizeAndSanitizeUrl,
+  sanitizeImageUrl,
+  sanitizeSafeUrl,
+} from "@/lib/sanitize";
+import { formatFileSize } from "@/lib/storage/gdrive";
+import type { EditorBlock, WorkspacePage } from "@/types/workspace";
+import { InlineText } from "@/components/editor/InlineText";
+
+export { CodeBlockView } from "@/components/editor/CodeBlockView";
+
+export function TableBlockView({
+  block,
+  isAdmin,
+  allPages,
+  onSelectPageById,
+  onChange,
+  onDeleteBlock,
+}: {
+  block: EditorBlock;
+  isAdmin: boolean;
+  allPages: WorkspacePage[];
+  onSelectPageById: (pageId: string) => void;
+  onChange: (patch: Partial<EditorBlock>) => void;
+  onDeleteBlock: () => void;
+}) {
+  const rows = block.rows && block.rows.length > 0 ? block.rows : [["", "", ""]];
+  const colCount = Math.max(1, rows[0]?.length ?? 1);
+  const colWidths =
+    block.colWidths && block.colWidths.length === colCount
+      ? block.colWidths
+      : Array.from({ length: colCount }, () => 180);
+
+  const [activeCell, setActiveCell] = useState<{ r: number; c: number } | null>(null);
+  const [liveWidths, setLiveWidths] = useState<number[] | null>(null);
+  const widths = liveWidths ?? colWidths;
+
+  function updateCell(rIdx: number, cIdx: number, value: string) {
+    const nextRows = rows.map((row, ri) =>
+      ri === rIdx ? row.map((cell, ci) => (ci === cIdx ? value : cell)) : row
+    );
+    onChange({ rows: nextRows });
+  }
+
+  function addColumnRight() {
+    const idx = activeCell ? activeCell.c + 1 : colCount;
+    const nextRows = rows.map((row) => [
+      ...row.slice(0, idx),
+      "",
+      ...row.slice(idx),
+    ]);
+    const nextWidths = [...colWidths.slice(0, idx), 180, ...colWidths.slice(idx)];
+    onChange({ rows: nextRows, colWidths: nextWidths });
+    setActiveCell({ r: activeCell?.r ?? 0, c: idx });
+  }
+
+  function deleteActiveColumn() {
+    if (colCount <= 1) {
+      onDeleteBlock();
+      return;
+    }
+    const idx = activeCell?.c ?? colCount - 1;
+    const nextRows = rows.map((row) => row.filter((_, ci) => ci !== idx));
+    const nextWidths = colWidths.filter((_, ci) => ci !== idx);
+    onChange({ rows: nextRows, colWidths: nextWidths });
+    setActiveCell({ r: activeCell?.r ?? 0, c: Math.max(0, idx - 1) });
+  }
+
+  function addRowBelow() {
+    const idx = activeCell ? activeCell.r + 1 : rows.length;
+    const emptyRow = Array.from({ length: colCount }, () => "");
+    const nextRows = [...rows.slice(0, idx), emptyRow, ...rows.slice(idx)];
+    onChange({ rows: nextRows });
+    setActiveCell({ r: idx, c: activeCell?.c ?? 0 });
+  }
+
+  function deleteActiveRow() {
+    if (rows.length <= 1) {
+      onDeleteBlock();
+      return;
+    }
+    const idx = activeCell?.r ?? rows.length - 1;
+    const nextRows = rows.filter((_, ri) => ri !== idx);
+    onChange({ rows: nextRows });
+    setActiveCell({ r: Math.max(0, idx - 1), c: activeCell?.c ?? 0 });
+  }
+
+  function startColResize(colIndex: number, event: React.MouseEvent) {
+    if (!isAdmin) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = widths[colIndex] ?? 180;
+    let latestWidths = [...widths];
+
+    function handleMove(moveEvent: MouseEvent) {
+      const nextW = Math.max(80, Math.round(startWidth + (moveEvent.clientX - startX)));
+      latestWidths = widths.map((w, i) => (i === colIndex ? nextW : w));
+      setLiveWidths(latestWidths);
+    }
+
+    function handleUp() {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setLiveWidths(null);
+      onChange({ colWidths: latestWidths });
+    }
+
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+  }
+
+  return (
+    <div className="my-2">
+      {isAdmin && activeCell && (
+        <div
+          role="toolbar"
+          aria-label="Kontrol tabel"
+          className="mb-1.5 inline-flex max-w-full flex-wrap items-center gap-1 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-1.5 py-1 text-xs shadow-sm backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              addColumnRight();
+            }}
+            className="min-h-[28px] rounded-[5px] px-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            + Kolom Kanan
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              deleteActiveColumn();
+            }}
+            className="min-h-[28px] rounded-[5px] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            Hapus Kolom
+          </button>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              addRowBelow();
+            }}
+            className="min-h-[28px] rounded-[5px] px-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            + Baris Bawah
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              deleteActiveRow();
+            }}
+            className="min-h-[28px] rounded-[5px] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            Hapus Baris
+          </button>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              onDeleteBlock();
+            }}
+            className="min-h-[28px] rounded-[5px] px-2 text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
+          >
+            Hapus Tabel
+          </button>
+        </div>
+      )}
+
+      <div className="max-w-full overflow-x-auto">
+        <table className="border-collapse text-left text-sm" style={{ tableLayout: "fixed" }}>
+          <colgroup>
+            {widths.map((w, i) => (
+              <col key={i} style={{ width: `${w}px` }} />
+            ))}
+          </colgroup>
+          <tbody>
+            {rows.map((row, rIdx) => {
+              const isHeader = rIdx === 0;
+              const CellTag = isHeader ? "th" : "td";
+              return (
+                <tr key={rIdx}>
+                  {row.map((cell, cIdx) => (
+                    <CellTag
+                      key={cIdx}
+                      onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
+                      className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] px-3 py-2 align-top ${
+                        isHeader ? "bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)]" : ""
+                      } ${
+                        activeCell?.r === rIdx && activeCell?.c === cIdx
+                          ? "ring-1 ring-inset ring-[var(--accent)]"
+                          : ""
+                      }`}
+                    >
+                      {isAdmin ? (
+                        <input
+                          type="text"
+                          value={cell}
+                          onFocus={() => setActiveCell({ r: rIdx, c: cIdx })}
+                          onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
+                          placeholder={isHeader ? `Kolom ${cIdx + 1}` : ""}
+                          aria-label={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
+                          className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:outline-none"
+                        />
+                      ) : (
+                        <InlineText
+                          text={cell}
+                          allPages={allPages}
+                          onSelectPageById={onSelectPageById}
+                        />
+                      )}
+
+                      {isAdmin && (
+                        <span
+                          role="separator"
+                          aria-orientation="vertical"
+                          aria-label={`Ubah lebar kolom ${cIdx + 1}`}
+                          onMouseDown={(e) => startColResize(cIdx, e)}
+                          className="column-resize-handle opacity-0 transition-opacity hover:opacity-100"
+                        />
+                      )}
+                    </CellTag>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function pickAttachmentIcon(name: string, mimeType: string) {
+  const lower = name.toLowerCase();
+  if (
+    /\.(zip|rar|7z|tar|gz|backup)$/.test(lower) ||
+    mimeType.includes("zip") ||
+    mimeType.includes("compressed")
+  ) {
+    return FileArchive;
+  }
+  if (/\.(pkt|rsc|conf|cfg|py|sh|json|yaml|yml)$/.test(lower)) {
+    return FileCode2;
+  }
+  if (/\.(xls|xlsx|csv)$/.test(lower) || mimeType.includes("spreadsheet")) {
+    return FileSpreadsheet;
+  }
+  if (/\.(pdf|doc|docx|txt|md)$/.test(lower) || mimeType.includes("pdf") || mimeType.includes("text")) {
+    return FileText;
+  }
+  return File;
+}
+
+function extractFileExtension(name: string): string | null {
+  const match = name.trim().match(/\.([a-z0-9]{1,8})$/i);
+  return match?.[1] ? match[1].toUpperCase() : null;
+}
+
+export function DriveAttachmentBlockView({
+  block,
+  isAdmin,
+  onReplace,
+  onChange,
+}: {
+  block: EditorBlock;
+  isAdmin: boolean;
+  onReplace: () => void;
+  onChange?: (patch: Partial<EditorBlock>) => void;
+}) {
+  const name = block.name || "Lampiran";
+  const size = block.size ?? 0;
+  const mimeType = block.mimeType ?? "";
+  const extBadge = extractFileExtension(name);
+  const safeUrl = sanitizeSafeUrl(block.url ?? "");
+  const fileId = block.fileId || extractDriveFileId(safeUrl ?? undefined);
+  const downloadUrl = fileId
+    ? `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`
+    : safeUrl;
+  const isPdfUrl = Boolean(
+    safeUrl &&
+      (/\.pdf(?:[?#].*)?$/i.test(safeUrl) ||
+        /\.pdf$/i.test(name) ||
+        mimeType.includes("pdf"))
+  );
+  const isDrivePreviewable = Boolean(
+    fileId &&
+      (/\.(pdf|ppt|pptx)$/i.test(name) ||
+        mimeType.includes("pdf") ||
+        mimeType.includes("presentation"))
+  );
+  const previewUrl = isDrivePreviewable
+    ? `https://drive.google.com/file/d/${fileId}/preview`
+    : isPdfUrl && safeUrl
+      ? safeUrl
+      : null;
+
+  const [previewOpen, setPreviewOpen] = useState(Boolean(previewUrl));
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [urlEditorOpen, setUrlEditorOpen] = useState(!safeUrl && isAdmin);
+  const [draftUrl, setDraftUrl] = useState(block.url ?? "");
+  const [draftName, setDraftName] = useState(block.name ?? "");
+  const IconComp = pickAttachmentIcon(name, mimeType);
+
+  useEffect(() => {
+    setIframeLoaded(false);
+  }, [previewUrl, previewOpen]);
+
+  useEffect(() => {
+    if (!fullscreenOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setFullscreenOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreenOpen]);
+
+  return (
+    <div className="my-2 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--accent)]">
+            <IconComp className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isAdmin && onChange ? (
+                <input
+                  type="text"
+                  value={block.name ?? ""}
+                  onChange={(e) => onChange({ name: e.target.value })}
+                  placeholder="Nama file lampiran..."
+                  aria-label="Nama file lampiran"
+                  className="min-w-[140px] flex-1 bg-transparent text-sm font-medium text-[var(--text-primary)] focus:outline-none"
+                />
+              ) : (
+                <p className="truncate text-sm font-medium text-[var(--text-primary)]">{name}</p>
+              )}
+              {extBadge && (
+                <span className="rounded bg-[var(--accent)]/12 px-1.5 py-0.5 font-code text-[10px] font-semibold text-[var(--accent)]">
+                  .{extBadge}
+                </span>
+              )}
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                {size > 0 ? formatFileSize(size) : "Google Drive"}
+              </span>
+            </div>
+
+            {isAdmin && onChange ? (
+              <input
+                type="text"
+                value={block.description ?? ""}
+                onChange={(e) => onChange({ description: e.target.value })}
+                placeholder="Deskripsi singkat file (opsional, mis. Lab Packet Tracer VLAN)..."
+                aria-label="Deskripsi singkat lampiran"
+                className="mt-0.5 w-full bg-transparent text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+              />
+            ) : (
+              block.description && (
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  {block.description}
+                </p>
+              )
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {previewUrl && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen((prev) => !prev)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                {previewOpen ? (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Sembunyikan Preview</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Tampilkan Preview</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFullscreenOpen(true)}
+                aria-label="Tampilkan PDF layar penuh"
+                title="Layar Penuh"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Layar Penuh</span>
+              </button>
+            </>
+          )}
+          {downloadUrl && (
+            <a
+              href={downloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              download={name}
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-contrast)] no-underline hover:bg-[var(--accent-hover)]"
+            >
+              <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>Download</span>
+            </a>
+          )}
+          {safeUrl && safeUrl !== downloadUrl && (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Buka file di Google Drive"
+              title="Buka di Drive"
+              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] no-underline hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </a>
+          )}
+          {isAdmin && onChange && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraftUrl(block.url ?? "");
+                setDraftName(block.name ?? "");
+                setUrlEditorOpen((prev) => !prev);
+              }}
+              aria-label="Tempel tautan file atau Google Drive"
+              title="Tempel tautan Drive / URL"
+              className="flex h-[34px] w-[34px] items-center justify-center rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onReplace}
+              aria-label="Unggah atau ganti file dari Google Drive"
+              title="Unggah / ganti file Drive"
+              className="flex h-[34px] w-[34px] items-center justify-center rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isAdmin && urlEditorOpen && onChange && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const normalized = normalizeAndSanitizeUrl(draftUrl);
+            if (!normalized) return;
+            const extractedId = extractDriveFileId(normalized);
+            const fallbackName =
+              draftName.trim() ||
+              normalized.split("/").pop()?.split("?")[0] ||
+              "Dokumen.pdf";
+            onChange({
+              url: normalized,
+              fileId: extractedId,
+              name: fallbackName,
+              mimeType: /\.pdf(?:[?#].*)?$/i.test(normalized)
+                ? "application/pdf"
+                : block.mimeType || "application/pdf",
+            });
+            setUrlEditorOpen(false);
+            setPreviewOpen(true);
+          }}
+          className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5"
+        >
+          <input
+            type="text"
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            placeholder="Nama dokumen (mis. Modul Jaringan.pdf)"
+            aria-label="Nama dokumen PDF"
+            className="h-8 min-w-[160px] flex-1 rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)]"
+          />
+          <input
+            type="url"
+            value={draftUrl}
+            onChange={(e) => setDraftUrl(e.target.value)}
+            placeholder="Tempel tautan PDF atau Google Drive..."
+            aria-label="Tautan PDF atau Google Drive"
+            className="h-8 min-w-[220px] flex-[2] rounded-[5px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)]"
+          />
+          <button
+            type="submit"
+            className="h-8 rounded-[5px] bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+          >
+            Simpan Tautan
+          </button>
+        </form>
+      )}
+
+      {previewUrl && previewOpen && (
+        <div className="relative h-[520px] border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+          {!iframeLoaded && (
+            <div
+              aria-hidden="true"
+              className="shanz-skeleton absolute inset-0 flex items-center justify-center"
+            >
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 px-3 py-1 text-xs text-[var(--text-secondary)]">
+                Memuat pratinjau dokumen...
+              </span>
+            </div>
+          )}
+          <iframe
+            src={previewUrl}
+            title={`Pratinjau ${name}`}
+            loading="lazy"
+            onLoad={() => setIframeLoaded(true)}
+            className={`h-[520px] w-full max-w-full border-0 transition-opacity duration-200 ${
+              iframeLoaded ? "opacity-100" : "opacity-0"
+            }`}
+            allow="autoplay; fullscreen"
+          />
+        </div>
+      )}
+
+      {fullscreenOpen && previewUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Pratinjau layar penuh ${name}`}
+          className="fixed inset-0 z-50 flex flex-col bg-black/80 p-2 backdrop-blur-sm sm:p-4"
+        >
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <FileText className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate text-sm font-medium text-[var(--text-primary)]">
+                {name}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {safeUrl && (
+                <a
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] no-underline hover:bg-[var(--bg-hover)]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Buka / Unduh</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setFullscreenOpen(false)}
+                aria-label="Tutup layar penuh"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-[6px] bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Tutup</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+            <iframe
+              src={previewUrl}
+              title={`Pratinjau layar penuh ${name}`}
+              className="h-full w-full border-0"
+              allow="autoplay; fullscreen"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function extractDomain(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function buildFallbackTitle(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const domain = parsed.hostname.replace(/^www\./, "");
+    const seg = parsed.pathname
+      .split("/")
+      .filter(Boolean)
+      .pop();
+    if (!seg) return domain;
+    const cleaned = decodeURIComponent(seg)
+      .replace(/[-_]+/g, " ")
+      .replace(/\.[a-z0-9]+$/i, "")
+      .trim();
+    return cleaned ? `${cleaned} (${domain})` : domain;
+  } catch {
+    return url;
+  }
+}
+
+function buildFaviconUrl(url: string): string {
+  const domain = extractDomain(url);
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+}
+
+async function fetchWebsiteMetadata(url: string): Promise<{
+  title: string;
+  description: string;
+  favicon: string;
+}> {
+  const fallbackTitle = buildFallbackTitle(url);
+  const fallbackFavicon = buildFaviconUrl(url);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 3500);
+
+  try {
+    const res = await fetch(
+      `https://api.microlink.io/?url=${encodeURIComponent(url)}`,
+      { signal: controller.signal }
+    );
+    if (!res.ok) {
+      return { title: fallbackTitle, description: "", favicon: fallbackFavicon };
+    }
+    const payload = (await res.json()) as {
+      status?: string;
+      data?: {
+        title?: string | null;
+        description?: string | null;
+        logo?: { url?: string | null } | null;
+      };
+    };
+    const data = payload?.data;
+    const rawLogo = typeof data?.logo?.url === "string" ? sanitizeImageUrl(data.logo.url) : null;
+    return {
+      title: data?.title?.trim() || fallbackTitle,
+      description: data?.description?.trim() || "",
+      favicon: rawLogo ?? fallbackFavicon,
+    };
+  } catch {
+    return { title: fallbackTitle, description: "", favicon: fallbackFavicon };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export function BookmarkBlockView({
+  block,
+  isAdmin,
+  onChange,
+}: {
+  block: EditorBlock;
+  isAdmin: boolean;
+  onChange: (patch: Partial<EditorBlock>) => void;
+}) {
+  const safeUrl = normalizeAndSanitizeUrl(block.url ?? "");
+  const [editing, setEditing] = useState(!safeUrl && isAdmin);
+  const [draftUrl, setDraftUrl] = useState(block.url ?? "");
+  const [draftTitle, setDraftTitle] = useState(block.title ?? "");
+  const [draftDesc, setDraftDesc] = useState(block.description ?? "");
+  const [draftFavicon, setDraftFavicon] = useState(block.favicon ?? "");
+  const [fetchingMeta, setFetchingMeta] = useState(false);
+  const [faviconBroken, setFaviconBroken] = useState(false);
+
+  async function handleFetchMeta() {
+    const normalized = normalizeAndSanitizeUrl(draftUrl);
+    if (!normalized) return;
+    setFetchingMeta(true);
+    try {
+      const meta = await fetchWebsiteMetadata(normalized);
+      setDraftTitle((prev) => prev.trim() || meta.title);
+      setDraftDesc((prev) => prev.trim() || meta.description);
+      setDraftFavicon(meta.favicon);
+    } finally {
+      setFetchingMeta(false);
+    }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const normalized = normalizeAndSanitizeUrl(draftUrl);
+    if (!normalized) return;
+
+    let finalTitle = draftTitle.trim();
+    let finalDesc = draftDesc.trim();
+    let finalFavicon = sanitizeImageUrl(draftFavicon) ?? buildFaviconUrl(normalized);
+
+    if (!finalTitle) {
+      setFetchingMeta(true);
+      try {
+        const meta = await fetchWebsiteMetadata(normalized);
+        finalTitle = meta.title;
+        if (!finalDesc) finalDesc = meta.description;
+        finalFavicon = meta.favicon;
+      } finally {
+        setFetchingMeta(false);
+      }
+    }
+
+    setFaviconBroken(false);
+    onChange({
+      url: normalized,
+      title: finalTitle || extractDomain(normalized),
+      description: finalDesc,
+      favicon: finalFavicon,
+    });
+    setEditing(false);
+  }
+
+  if (isAdmin && editing) {
+    return (
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="my-2 space-y-2.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            autoFocus
+            value={draftUrl}
+            onChange={(e) => setDraftUrl(e.target.value)}
+            placeholder="Tempel URL website eksternal (mis. https://docs.mikrotik.com)..."
+            aria-label="Alamat URL bookmark"
+            className="min-h-[36px] min-w-[200px] flex-1 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)]"
+          />
+          <button
+            type="button"
+            disabled={fetchingMeta || !draftUrl.trim()}
+            onClick={() => void handleFetchMeta()}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            {fetchingMeta ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span>Ambil Info</span>
+          </button>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input
+            type="text"
+            value={draftTitle}
+            onChange={(e) => setDraftTitle(e.target.value)}
+            placeholder="Judul halaman (otomatis jika dikosongkan)"
+            aria-label="Judul bookmark"
+            className="min-h-[36px] rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)]"
+          />
+          <input
+            type="text"
+            value={draftDesc}
+            onChange={(e) => setDraftDesc(e.target.value)}
+            placeholder="Deskripsi singkat website (opsional)"
+            aria-label="Deskripsi bookmark"
+            className="min-h-[36px] rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)]"
+          />
+        </div>
+
+        <div className="flex items-center justify-end gap-1.5">
+          {safeUrl && (
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="min-h-[32px] rounded-[5px] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            >
+              Batal
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={fetchingMeta}
+            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[5px] bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
+          >
+            {fetchingMeta && (
+              <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span>Simpan Web Bookmark</span>
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  if (!safeUrl) return null;
+  const domain = extractDomain(safeUrl);
+  const faviconSrc = block.favicon || buildFaviconUrl(safeUrl);
+
+  return (
+    <div className="my-2 flex items-stretch justify-between gap-2 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-colors hover:border-[var(--accent)]/60">
+      <a
+        href={safeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex min-w-0 flex-1 flex-col justify-between gap-2 px-4 py-3 no-underline"
+      >
+        <div className="min-w-0">
+          <span className="block truncate text-sm font-medium text-[var(--text-primary)]">
+            {block.title || domain}
+          </span>
+          {block.description && (
+            <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              {block.description}
+            </span>
+          )}
+        </div>
+
+        <span className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+          {!faviconBroken ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={faviconSrc}
+              alt=""
+              width={16}
+              height={16}
+              loading="lazy"
+              onError={() => setFaviconBroken(true)}
+              className="h-4 w-4 shrink-0 rounded-[3px] object-contain"
+            />
+          ) : (
+            <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+          )}
+          <span className="truncate font-medium text-[var(--text-primary)]/80">{domain}</span>
+          <ExternalLink className="h-3 w-3 shrink-0 opacity-70" strokeWidth={1.75} aria-hidden="true" />
+        </span>
+      </a>
+
+      {isAdmin && (
+        <button
+          type="button"
+          onClick={() => {
+            setDraftUrl(block.url ?? "");
+            setDraftTitle(block.title ?? "");
+            setDraftDesc(block.description ?? "");
+            setDraftFavicon(block.favicon ?? "");
+            setEditing(true);
+          }}
+          aria-label="Edit web bookmark"
+          title="Edit web bookmark"
+          className="m-2 flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        >
+          <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}

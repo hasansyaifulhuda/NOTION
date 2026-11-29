@@ -1,0 +1,429 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  CheckCircle2,
+  ChevronRight,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { getItemGroupSectionId, isFolderPage } from "@/lib/blocks";
+import type {
+  AccessRole,
+  FolderContentSection,
+  PageMark,
+  WorkspacePage,
+} from "@/types/workspace";
+import { PageIcon } from "@/components/PageIcon";
+
+interface FolderMaterialsListProps {
+  materials: WorkspacePage[];
+  sections?: FolderContentSection[];
+  role: AccessRole;
+  pageMarks?: Record<string, PageMark>;
+  onSelectPage: (pageId: string) => void;
+  onEditMaterial: (page: WorkspacePage) => void;
+  onMoveMaterial: (
+    groupItems: WorkspacePage[],
+    index: number,
+    direction: "up" | "down"
+  ) => void;
+  onDeleteMaterial: (page: WorkspacePage) => void;
+  onRenameSection?: (section: FolderContentSection) => void;
+  onMoveSection?: (index: number, direction: "up" | "down") => void;
+  onDeleteSection?: (section: FolderContentSection) => void;
+}
+
+function MaterialRowMenu({
+  item,
+  canMoveUp,
+  canMoveDown,
+  onEdit,
+  onMoveUp,
+  onMoveDown,
+  onDelete,
+}: {
+  item: WorkspacePage;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onEdit: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(e: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Opsi materi ${item.title}`}
+        title="Opsi materi"
+        className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+      >
+        <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label={`Menu aksi ${item.title}`}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-0 top-8 z-40 w-48 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onEdit();
+            }}
+            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Pencil className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+            <span>Ubah Nama &amp; Ikon</span>
+          </button>
+
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canMoveUp}
+            onClick={() => {
+              setOpen(false);
+              onMoveUp();
+            }}
+            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+          >
+            <ArrowUp className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+            <span>Geser ke Atas</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canMoveDown}
+            onClick={() => {
+              setOpen(false);
+              onMoveDown();
+            }}
+            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+          >
+            <ArrowDown className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+            <span>Geser ke Bawah</span>
+          </button>
+
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onDelete();
+            }}
+            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>Pindah ke Sampah</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FolderMaterialsList({
+  materials,
+  sections = [],
+  role,
+  pageMarks,
+  onSelectPage,
+  onEditMaterial,
+  onMoveMaterial,
+  onDeleteMaterial,
+  onRenameSection,
+  onMoveSection,
+  onDeleteSection,
+}: FolderMaterialsListProps) {
+  const validSectionIds = new Set(sections.map((s) => s.id));
+  const ungrouped = materials.filter((item) => {
+    const sid = getItemGroupSectionId(item);
+    return !sid || !validSectionIds.has(sid);
+  });
+
+  function renderRows(rows: WorkspacePage[], withBottomBorder = true) {
+    return (
+      <ul
+        className={`divide-y divide-[var(--border-subtle)]/70 ${
+          withBottomBorder ? "border-b border-[var(--border-subtle)]/70" : ""
+        }`}
+      >
+        {rows.map((item, idx) => {
+          const isSubFolder = isFolderPage(item);
+          const readStatus = isSubFolder
+            ? "none"
+            : pageMarks?.[item.id]?.read_status ?? "none";
+          return (
+            <li key={item.id} className="group">
+              <div className="flex min-h-[44px] items-center justify-between gap-2 px-0 py-1 transition-colors hover:bg-[var(--bg-hover)]">
+                <button
+                  type="button"
+                  onClick={() => onSelectPage(item.id)}
+                  className="inline-flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-0 text-left text-sm leading-none text-[var(--text-primary)]"
+                >
+                  <PageIcon
+                    icon={item.icon}
+                    fallback={isSubFolder ? "folder" : "file"}
+                    className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                  />
+                  <span className="truncate font-medium leading-snug underline decoration-[var(--border-subtle)] underline-offset-4 group-hover:decoration-[var(--accent)]">
+                    {item.title}
+                  </span>
+                  {isSubFolder && (
+                    <ChevronRight
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]/65 transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {!item.is_published && (
+                    <span className="shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] leading-none text-[var(--text-secondary)]">
+                      Pribadi
+                    </span>
+                  )}
+                  {readStatus === "done" && (
+                    <span
+                      title="Sudah Dibaca"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/12 px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--accent)]"
+                    >
+                      <CheckCircle2 className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                      <span className="hidden sm:inline">Selesai</span>
+                    </span>
+                  )}
+                  {readStatus === "reading" && (
+                    <span
+                      title="Sedang Dipelajari"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] leading-none text-[var(--text-secondary)]"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#F2994A]" aria-hidden="true" />
+                      <span className="hidden sm:inline">Dipelajari</span>
+                    </span>
+                  )}
+                </button>
+
+                {role === "admin" && (
+                  <MaterialRowMenu
+                    item={item}
+                    canMoveUp={idx > 0}
+                    canMoveDown={idx < rows.length - 1}
+                    onEdit={() => onEditMaterial(item)}
+                    onMoveUp={() => onMoveMaterial(rows, idx, "up")}
+                    onMoveDown={() => onMoveMaterial(rows, idx, "down")}
+                    onDelete={() => onDeleteMaterial(item)}
+                  />
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  const visibleSections = sections
+    .map((sec, idx) => ({
+      section: sec,
+      index: idx,
+      items: materials.filter((m) => getItemGroupSectionId(m) === sec.id),
+    }))
+    .filter((entry) => role === "admin" || entry.items.length > 0);
+
+  return (
+    <section aria-label="Daftar file materi dalam folder" className="mt-5 space-y-6">
+      {ungrouped.length === 0 && visibleSections.length === 0 ? (
+        <p className="py-8 text-center text-sm text-[var(--text-secondary)]">
+          No files yet
+        </p>
+      ) : (
+        <>
+          {ungrouped.length > 0 && renderRows(ungrouped, true)}
+
+          {visibleSections.map(({ section, index, items }) => (
+            <div
+              key={section.id}
+              className="group/sec border-b border-[var(--border-subtle)]/75 pb-4"
+            >
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+                  {section.title}
+                </h2>
+
+                {role === "admin" && (
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-85 transition-opacity group-hover/sec:opacity-100">
+                    {onRenameSection && (
+                      <button
+                        type="button"
+                        onClick={() => onRenameSection(section)}
+                        aria-label={`Ubah judul section ${section.title}`}
+                        title="Ubah judul section"
+                        className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    )}
+                    {onMoveSection && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          onClick={() => onMoveSection(index, "up")}
+                          aria-label={`Geser section ${section.title} ke atas`}
+                          title="Geser ke atas"
+                          className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === sections.length - 1}
+                          onClick={() => onMoveSection(index, "down")}
+                          aria-label={`Geser section ${section.title} ke bawah`}
+                          title="Geser ke bawah"
+                          className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+                    {onDeleteSection && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSection(section)}
+                        aria-label={`Hapus judul section ${section.title}`}
+                        title="Hapus section (file tetap aman)"
+                        className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {items.length > 0 ? (
+                renderRows(items, false)
+              ) : (
+                <p className="py-2 text-xs text-[var(--text-secondary)]/70">
+                  Belum ada file di bagian ini. Pilih &ldquo;{section.title}&rdquo; saat membuat atau mengedit file.
+                </p>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+interface SiblingPageNavProps {
+  prevPage: WorkspacePage | null;
+  nextPage: WorkspacePage | null;
+  onSelectPage: (pageId: string) => void;
+}
+
+export function SiblingPageNav({
+  prevPage,
+  nextPage,
+  onSelectPage,
+}: SiblingPageNavProps) {
+  if (!prevPage && !nextPage) return null;
+
+  return (
+    <nav
+      aria-label="Navigasi materi sebelumnya dan selanjutnya"
+      className="mt-10 grid grid-cols-1 gap-3 border-t border-[var(--border-subtle)] pt-6 sm:grid-cols-2"
+    >
+      {prevPage ? (
+        <button
+          type="button"
+          onClick={() => onSelectPage(prevPage.id)}
+          aria-label={`Sebelumnya: ${prevPage.title}`}
+          className="group flex min-h-[64px] items-center gap-3 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 px-4 py-3 text-left transition-colors hover:border-[var(--accent)]/55 hover:bg-[var(--bg-hover)]/70"
+        >
+          <ArrowLeft
+            className="h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform group-hover:-translate-x-0.5 group-hover:text-[var(--accent)]"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Sebelumnya
+            </span>
+            <span className="mt-0.5 flex items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
+              <PageIcon icon={prevPage.icon} className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              <span className="truncate">{prevPage.title}</span>
+            </span>
+          </span>
+        </button>
+      ) : (
+        <div className="hidden sm:block" aria-hidden="true" />
+      )}
+
+      {nextPage && (
+        <button
+          type="button"
+          onClick={() => onSelectPage(nextPage.id)}
+          aria-label={`Selanjutnya: ${nextPage.title}`}
+          className="group flex min-h-[64px] items-center justify-end gap-3 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 px-4 py-3 text-right transition-colors hover:border-[var(--accent)]/55 hover:bg-[var(--bg-hover)]/70"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Selanjutnya
+            </span>
+            <span className="mt-0.5 flex items-center justify-end gap-1.5 text-sm font-medium text-[var(--text-primary)]">
+              <span className="truncate">{nextPage.title}</span>
+              <PageIcon icon={nextPage.icon} className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            </span>
+          </span>
+          <ArrowRight
+            className="h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </button>
+      )}
+    </nav>
+  );
+}

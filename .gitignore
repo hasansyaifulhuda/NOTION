@@ -1,0 +1,30 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js, static export & deploy cache
+/.next/
+/out/
+/build/
+/.vercel/
+
+# Environment variables (keep .env.example only)
+.env
+.env.*
+!.env.example
+
+# Google Drive / OAuth credentials & secrets
+client_secret*.json
+*client_secret*.json
+*token*.json
+credentials*.json
+service-account*.json
+*.pem
+*.key
+
+# Debug & OS
+npm-debug.log*
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts

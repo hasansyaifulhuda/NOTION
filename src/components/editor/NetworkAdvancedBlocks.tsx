@@ -1,0 +1,864 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Copy,
+  GitCompareArrows,
+  Plus,
+  RotateCcw,
+  TableProperties,
+  Terminal,
+  Trash2,
+  X,
+  XCircle,
+} from "lucide-react";
+import type {
+  DiagnosticStepItem,
+  DiffComparisonData,
+  EditorBlock,
+  IpTableMode,
+  WorkspacePage,
+} from "@/types/workspace";
+import { HighlightedCodeSurface } from "@/components/editor/CodeBlockView";
+import { InlineText } from "@/components/editor/InlineText";
+
+/* ============================================================================
+ * 1. Dynamic IP Allocation Table Block (IPv4 / IPv6 / Dual-Stack)
+ * ============================================================================ */
+
+const IP_TABLE_HEADERS: Record<IpTableMode, string[]> = {
+  ipv4: [
+    "Perangkat",
+    "Interface",
+    "IPv4 Address",
+    "Subnet Mask / CIDR",
+    "Gateway",
+    "Keterangan",
+  ],
+  ipv6: [
+    "Perangkat",
+    "Interface",
+    "IPv6 Global / Link-Local",
+    "Prefix",
+    "Gateway",
+    "Keterangan",
+  ],
+  dual: [
+    "Perangkat",
+    "Interface",
+    "IPv4 / CIDR",
+    "IPv6 / Prefix",
+    "Gateway",
+    "Keterangan",
+  ],
+};
+
+const IP_MODE_LABELS: Array<{ value: IpTableMode; label: string }> = [
+  { value: "ipv4", label: "IPv4" },
+  { value: "ipv6", label: "IPv6" },
+  { value: "dual", label: "Dual-Stack IPv4 + IPv6" },
+];
+
+export function IpTableBlockView({
+  block,
+  isAdmin,
+  allPages,
+  onSelectPageById,
+  onChange,
+}: {
+  block: EditorBlock;
+  isAdmin: boolean;
+  allPages: WorkspacePage[];
+  onSelectPageById: (pageId: string) => void;
+  onChange: (patch: Partial<EditorBlock>) => void;
+}) {
+  const mode: IpTableMode = block.ipTableMode ?? "ipv4";
+  const defaultHeaders = IP_TABLE_HEADERS[mode];
+  const rows =
+    block.rows && block.rows.length > 0
+      ? block.rows
+      : [defaultHeaders, Array.from({ length: defaultHeaders.length }, () => "")];
+  const colCount = Math.max(1, rows[0]?.length ?? defaultHeaders.length);
+  const colWidths =
+    block.colWidths && block.colWidths.length === colCount
+      ? block.colWidths
+      : Array.from({ length: colCount }, () => 145);
+
+  const [liveWidths, setLiveWidths] = useState<number[] | null>(null);
+  const [copied, setCopied] = useState(false);
+  const widths = liveWidths ?? colWidths;
+
+  function switchMode(nextMode: IpTableMode) {
+    const nextHeader = [...IP_TABLE_HEADERS[nextMode]];
+    const bodyRows = rows.slice(1).map((r) => {
+      const padded = [...r];
+      while (padded.length < nextHeader.length) padded.push("");
+      return padded.slice(0, nextHeader.length);
+    });
+    const nextWidths = Array.from(
+      { length: nextHeader.length },
+      (_, i) => colWidths[i] ?? 145
+    );
+    onChange({
+      ipTableMode: nextMode,
+      rows: [nextHeader, ...(bodyRows.length > 0 ? bodyRows : [Array.from({ length: nextHeader.length }, () => "")])],
+      colWidths: nextWidths,
+    });
+  }
+
+  function updateCell(rIdx: number, cIdx: number, value: string) {
+    const nextRows = rows.map((row, ri) =>
+      ri === rIdx ? row.map((cell, ci) => (ci === cIdx ? value : cell)) : row
+    );
+    onChange({ rows: nextRows });
+  }
+
+  function addColumn() {
+    const nextRows = rows.map((row, ri) => [
+      ...row,
+      ri === 0 ? `Kolom ${colCount + 1}` : "",
+    ]);
+    onChange({ rows: nextRows, colWidths: [...colWidths, 140] });
+  }
+
+  function deleteColumn(cIdx: number) {
+    if (colCount <= 1) return;
+    const nextRows = rows.map((row) => row.filter((_, ci) => ci !== cIdx));
+    const nextWidths = colWidths.filter((_, ci) => ci !== cIdx);
+    onChange({ rows: nextRows, colWidths: nextWidths });
+  }
+
+  function addRow() {
+    onChange({
+      rows: [...rows, Array.from({ length: colCount }, () => "")],
+    });
+  }
+
+  function deleteRow(rIdx: number) {
+    if (rows.length <= 2 || rIdx === 0) return;
+    onChange({ rows: rows.filter((_, ri) => ri !== rIdx) });
+  }
+
+  function startColResize(colIndex: number, event: React.MouseEvent) {
+    if (!isAdmin) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startW = widths[colIndex] ?? 145;
+    let latest = [...widths];
+
+    function handleMove(e: MouseEvent) {
+      const w = Math.max(85, Math.round(startW + (e.clientX - startX)));
+      latest = widths.map((cur, i) => (i === colIndex ? w : cur));
+      setLiveWidths(latest);
+    }
+
+    function handleUp() {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setLiveWidths(null);
+      onChange({ colWidths: latest });
+    }
+
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+  }
+
+  async function handleCopyTable() {
+    const header = `| ${rows[0]!.join(" | ")} |`;
+    const sep = `| ${rows[0]!.map(() => "---").join(" | ")} |`;
+    const body = rows.slice(1).map((r) => `| ${r.join(" | ")} |`);
+    const md = [header, sep, ...body].join("\n");
+    try {
+      await navigator.clipboard?.writeText(md);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard denials.
+    }
+  }
+
+  return (
+    <div className="my-2 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+            <TableProperties className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+            <span>Tabel Alokasi IP</span>
+          </span>
+
+          {isAdmin ? (
+            <div className="inline-flex rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
+              {IP_MODE_LABELS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={mode === opt.value}
+                  onClick={() => switchMode(opt.value)}
+                  className={`rounded-[4px] px-2 py-0.5 font-medium transition-colors ${
+                    mode === opt.value
+                      ? "bg-[var(--accent)] text-[var(--accent-contrast)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="rounded-full bg-[var(--accent)]/12 px-2 py-0.5 font-code text-[10px] font-semibold text-[var(--accent)]">
+              {IP_MODE_LABELS.find((m) => m.value === mode)?.label}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={addColumn}
+                className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Kolom</span>
+              </button>
+              <button
+                type="button"
+                onClick={addRow}
+                className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Baris</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleCopyTable()}
+            className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-[#27AE60]" strokeWidth={2} aria-hidden="true" />
+                <span className="text-[#27AE60]">Tersalin!</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>Salin Tabel</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      <div className="max-w-full overflow-x-auto">
+        <table className="w-full border-collapse text-left text-xs sm:text-sm" style={{ tableLayout: "fixed" }}>
+          <colgroup>
+            {widths.map((w, i) => (
+              <col key={i} style={{ width: `${w}px` }} />
+            ))}
+            {isAdmin && <col style={{ width: "38px" }} />}
+          </colgroup>
+          <thead>
+            <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/75">
+              {rows[0]!.map((headerCell, cIdx) => (
+                <th
+                  key={cIdx}
+                  className="group/th relative border-r border-[var(--border-subtle)] px-2.5 py-2 font-semibold text-[var(--text-primary)] last:border-r-0"
+                >
+                  <div className="flex items-center gap-1">
+                    {isAdmin ? (
+                      <input
+                        type="text"
+                        value={headerCell}
+                        onChange={(e) => updateCell(0, cIdx, e.target.value)}
+                        aria-label={`Header kolom ${cIdx + 1}`}
+                        className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
+                      />
+                    ) : (
+                      <span className="truncate text-xs">{headerCell}</span>
+                    )}
+                    {isAdmin && colCount > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => deleteColumn(cIdx)}
+                        aria-label={`Hapus kolom ${headerCell || cIdx + 1}`}
+                        title="Hapus kolom"
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] group-hover/th:opacity-100 focus-visible:opacity-100"
+                      >
+                        <X className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  {isAdmin && (
+                    <span
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`Ubah lebar kolom ${cIdx + 1}`}
+                      onMouseDown={(e) => startColResize(cIdx, e)}
+                      className="column-resize-handle opacity-0 transition-opacity hover:opacity-100"
+                    />
+                  )}
+                </th>
+              ))}
+              {isAdmin && <th aria-label="Aksi baris" className="px-1" />}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--border-subtle)]">
+            {rows.slice(1).map((row, bodyIdx) => {
+              const rIdx = bodyIdx + 1;
+              return (
+                <tr key={rIdx} className="group/row hover:bg-[var(--bg-hover)]/40">
+                  {row.map((cell, cIdx) => {
+                    const isIpCol = cIdx >= 2 && cIdx <= 4;
+                    return (
+                      <td
+                        key={cIdx}
+                        className="border-r border-[var(--border-subtle)] px-2.5 py-2 align-top last:border-r-0"
+                      >
+                        {isAdmin ? (
+                          <input
+                            type="text"
+                            value={cell}
+                            onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
+                            aria-label={`Baris ${rIdx} kolom ${cIdx + 1}`}
+                            className={`w-full bg-transparent text-xs text-[var(--text-primary)] focus:outline-none ${
+                              isIpCol ? "font-code" : ""
+                            }`}
+                          />
+                        ) : (
+                          <span className={isIpCol ? "font-code text-xs" : "text-xs"}>
+                            <InlineText
+                              text={cell}
+                              allPages={allPages}
+                              onSelectPageById={onSelectPageById}
+                            />
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  {isAdmin && (
+                    <td className="px-1 py-1.5 text-center align-middle">
+                      {rows.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => deleteRow(rIdx)}
+                          aria-label={`Hapus baris ${rIdx}`}
+                          title="Hapus baris"
+                          className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] group-hover/row:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Trash2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 2. Diff / Troubleshooting Comparison Block (Salah vs Benar)
+ * ============================================================================ */
+
+const DIFF_SYNTAX_OPTIONS = [
+  { value: "cisco", label: "Cisco" },
+  { value: "mikrotik", label: "MikroTik" },
+  { value: "linux", label: "Linux Bash" },
+  { value: "python", label: "Programming" },
+  { value: "", label: "Teks Biasa" },
+];
+
+export function DiffComparisonBlockView({
+  block,
+  isAdmin,
+  onChange,
+}: {
+  block: EditorBlock;
+  isAdmin: boolean;
+  onChange: (patch: Partial<EditorBlock>) => void;
+}) {
+  const data: DiffComparisonData = {
+    syntax: block.diffData?.syntax ?? "cisco",
+    wrongTitle: block.diffData?.wrongTitle ?? "Konfigurasi Salah / Error",
+    wrongCode: block.diffData?.wrongCode ?? "",
+    wrongNote: block.diffData?.wrongNote ?? "",
+    rightTitle: block.diffData?.rightTitle ?? "Konfigurasi Benar / Solusi",
+    rightCode: block.diffData?.rightCode ?? "",
+    rightNote: block.diffData?.rightNote ?? "",
+  };
+
+  const [copiedSide, setCopiedSide] = useState<"wrong" | "right" | null>(null);
+
+  function updateDiff(patch: Partial<DiffComparisonData>) {
+    onChange({ diffData: { ...data, ...patch } });
+  }
+
+  async function handleCopy(side: "wrong" | "right", code: string) {
+    if (!code) return;
+    try {
+      await navigator.clipboard?.writeText(code);
+      setCopiedSide(side);
+      window.setTimeout(() => {
+        setCopiedSide((prev) => (prev === side ? null : prev));
+      }, 1500);
+    } catch {
+      // Ignore clipboard denials.
+    }
+  }
+
+  return (
+    <div className="my-3 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+          <GitCompareArrows className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+          <span>Perbandingan Troubleshooting</span>
+        </span>
+
+        {isAdmin ? (
+          <select
+            aria-label="Sintaks perbandingan"
+            value={data.syntax}
+            onChange={(e) => updateDiff({ syntax: e.target.value })}
+            className="h-7 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] font-medium text-[var(--text-primary)] focus:outline-none"
+          >
+            {DIFF_SYNTAX_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-code text-[10px] text-[var(--text-secondary)]">
+            {DIFF_SYNTAX_OPTIONS.find((o) => o.value === data.syntax)?.label ?? "Teks Biasa"}
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {/* Left Panel: SALAH / ERROR */}
+        <div className="flex flex-col overflow-hidden rounded-[9px] border border-rose-500/30 bg-rose-500/[0.04]">
+          <div className="flex items-center justify-between gap-2 border-b border-rose-500/20 px-3 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <XCircle className="h-4 w-4 shrink-0 text-rose-500" strokeWidth={1.75} aria-hidden="true" />
+              {isAdmin ? (
+                <input
+                  type="text"
+                  value={data.wrongTitle}
+                  onChange={(e) => updateDiff({ wrongTitle: e.target.value })}
+                  aria-label="Judul panel salah"
+                  className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-rose-700 focus:outline-none dark:text-rose-400"
+                  style={{ color: "#e11d48" }}
+                />
+              ) : (
+                <span className="truncate text-xs font-semibold" style={{ color: "#e11d48" }}>
+                  {data.wrongTitle}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopy("wrong", data.wrongCode)}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-[4px] border border-rose-500/25 bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              {copiedSide === "wrong" ? (
+                <>
+                  <Check className="h-3 w-3 text-[#27AE60]" strokeWidth={2} aria-hidden="true" />
+                  <span className="text-[#27AE60]">Tersalin!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Salin</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex-1 bg-[#191816]">
+            <HighlightedCodeSurface
+              code={data.wrongCode}
+              language={data.syntax}
+              isAdmin={isAdmin}
+              wordWrap={false}
+              maxHeightClass="max-h-[320px]"
+              placeholder="Tulis konfigurasi yang salah / menyebabkan error..."
+              ariaLabel="Kode konfigurasi salah"
+              onChangeCode={(next) => updateDiff({ wrongCode: next })}
+            />
+          </div>
+
+          {(isAdmin || data.wrongNote.trim()) && (
+            <div className="border-t border-rose-500/20 px-3 py-2">
+              {isAdmin ? (
+                <input
+                  type="text"
+                  value={data.wrongNote}
+                  onChange={(e) => updateDiff({ wrongNote: e.target.value })}
+                  placeholder="Catatan penyebab error (opsional)..."
+                  aria-label="Catatan penyebab error"
+                  className="w-full bg-transparent text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+                />
+              ) : (
+                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {data.wrongNote}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Right Panel: BENAR / SOLUSI */}
+        <div className="flex flex-col overflow-hidden rounded-[9px] border border-emerald-500/30 bg-emerald-500/[0.04]">
+          <div className="flex items-center justify-between gap-2 border-b border-emerald-500/20 px-3 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.75} aria-hidden="true" />
+              {isAdmin ? (
+                <input
+                  type="text"
+                  value={data.rightTitle}
+                  onChange={(e) => updateDiff({ rightTitle: e.target.value })}
+                  aria-label="Judul panel benar"
+                  className="min-w-0 flex-1 bg-transparent text-xs font-semibold focus:outline-none"
+                  style={{ color: "#10b981" }}
+                />
+              ) : (
+                <span className="truncate text-xs font-semibold" style={{ color: "#10b981" }}>
+                  {data.rightTitle}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopy("right", data.rightCode)}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-[4px] border border-emerald-500/25 bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              {copiedSide === "right" ? (
+                <>
+                  <Check className="h-3 w-3 text-[#27AE60]" strokeWidth={2} aria-hidden="true" />
+                  <span className="text-[#27AE60]">Tersalin!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Salin</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex-1 bg-[#191816]">
+            <HighlightedCodeSurface
+              code={data.rightCode}
+              language={data.syntax}
+              isAdmin={isAdmin}
+              wordWrap={false}
+              maxHeightClass="max-h-[320px]"
+              placeholder="Tulis konfigurasi yang benar / solusi perbaikan..."
+              ariaLabel="Kode konfigurasi benar"
+              onChangeCode={(next) => updateDiff({ rightCode: next })}
+            />
+          </div>
+
+          {(isAdmin || data.rightNote.trim()) && (
+            <div className="border-t border-emerald-500/20 px-3 py-2">
+              {isAdmin ? (
+                <input
+                  type="text"
+                  value={data.rightNote}
+                  onChange={(e) => updateDiff({ rightNote: e.target.value })}
+                  placeholder="Catatan penjelasan perbaikan (opsional)..."
+                  aria-label="Catatan penjelasan perbaikan"
+                  className="w-full bg-transparent text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+                />
+              ) : (
+                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {data.rightNote}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 3. Interactive Diagnostic Checklist Block (localStorage per device)
+ * ============================================================================ */
+
+export function DiagnosticChecklistBlockView({
+  block,
+  isAdmin,
+  onChange,
+}: {
+  block: EditorBlock;
+  isAdmin: boolean;
+  onChange: (patch: Partial<EditorBlock>) => void;
+}) {
+  const storageKey = `shanz_diag_checks_${block.id}`;
+  const steps: DiagnosticStepItem[] = block.diagnosticSteps ?? [];
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const [copiedStepId, setCopiedStepId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setCheckedIds(parsed.filter((id): id is string => typeof id === "string"));
+        }
+      }
+    } catch {
+      // Ignore storage read errors.
+    }
+  }, [storageKey]);
+
+  function persistChecked(next: string[]) {
+    setCheckedIds(next);
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // Ignore storage write errors.
+    }
+  }
+
+  function toggleStep(stepId: string) {
+    const exists = checkedIds.includes(stepId);
+    const next = exists
+      ? checkedIds.filter((id) => id !== stepId)
+      : [...checkedIds, stepId];
+    persistChecked(next);
+  }
+
+  function resetChecks() {
+    persistChecked([]);
+  }
+
+  function updateStep(stepId: string, patch: Partial<DiagnosticStepItem>) {
+    onChange({
+      diagnosticSteps: steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s)),
+    });
+  }
+
+  function addStep() {
+    onChange({
+      diagnosticSteps: [
+        ...steps,
+        {
+          id: crypto.randomUUID(),
+          layer: `Tahap ${steps.length + 1}`,
+          title: "",
+          command: "",
+        },
+      ],
+    });
+  }
+
+  function deleteStep(stepId: string) {
+    onChange({
+      diagnosticSteps: steps.filter((s) => s.id !== stepId),
+    });
+  }
+
+  async function handleCopyCmd(stepId: string, cmd: string) {
+    if (!cmd.trim()) return;
+    try {
+      await navigator.clipboard?.writeText(cmd);
+      setCopiedStepId(stepId);
+      window.setTimeout(() => {
+        setCopiedStepId((prev) => (prev === stepId ? null : prev));
+      }, 1400);
+    } catch {
+      // Ignore clipboard denials.
+    }
+  }
+
+  const completedCount = steps.filter((s) => checkedIds.includes(s.id)).length;
+  const totalCount = steps.length;
+  const pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+  return (
+    <div className="my-3 overflow-hidden rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75">
+      <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <ClipboardCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+            {isAdmin ? (
+              <input
+                type="text"
+                value={block.diagnosticTitle ?? ""}
+                onChange={(e) => onChange({ diagnosticTitle: e.target.value })}
+                placeholder="Judul panduan troubleshooting..."
+                aria-label="Judul checklist troubleshooting"
+                className="min-w-[160px] flex-1 bg-transparent text-sm font-semibold text-[var(--text-primary)] focus:outline-none"
+              />
+            ) : (
+              <h4 className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                {block.diagnosticTitle || "Checklist Troubleshooting"}
+              </h4>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-[var(--accent)]/12 px-2.5 py-0.5 font-code text-[11px] font-semibold text-[var(--accent)]">
+              {completedCount} / {totalCount} Langkah Selesai
+            </span>
+            <button
+              type="button"
+              onClick={resetChecks}
+              disabled={completedCount === 0}
+              className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+              <span>Reset Centang</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]/70">
+          <div
+            className="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+
+      <ul className="divide-y divide-[var(--border-subtle)]/70 px-4 py-1">
+        {steps.map((step, idx) => {
+          const isDone = checkedIds.includes(step.id);
+          return (
+            <li key={step.id} className="py-3">
+              <div className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={isDone}
+                  onChange={() => toggleStep(step.id)}
+                  aria-label={`Tandai langkah ${idx + 1} selesai`}
+                  className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                />
+
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isAdmin ? (
+                      <input
+                        type="text"
+                        value={step.layer}
+                        onChange={(e) => updateStep(step.id, { layer: e.target.value })}
+                        placeholder="Layer / Tahap"
+                        aria-label={`Badge tahap langkah ${idx + 1}`}
+                        className="w-32 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    ) : (
+                      step.layer && (
+                        <span className="rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                          {step.layer}
+                        </span>
+                      )
+                    )}
+
+                    {isAdmin ? (
+                      <input
+                        type="text"
+                        value={step.title}
+                        onChange={(e) => updateStep(step.id, { title: e.target.value })}
+                        placeholder="Deskripsi langkah pengecekan..."
+                        aria-label={`Deskripsi langkah ${idx + 1}`}
+                        className="min-w-[180px] flex-1 bg-transparent text-sm text-[var(--text-primary)] focus:outline-none"
+                      />
+                    ) : (
+                      <span
+                        className={`text-sm ${
+                          isDone
+                            ? "text-[var(--text-secondary)] line-through"
+                            : "text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {step.title}
+                      </span>
+                    )}
+                  </div>
+
+                  {(isAdmin || step.command.trim()) && (
+                    <div className="flex items-center gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5">
+                      <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                      {isAdmin ? (
+                        <input
+                          type="text"
+                          value={step.command}
+                          onChange={(e) => updateStep(step.id, { command: e.target.value })}
+                          placeholder="Perintah uji cepat (mis. ping 192.168.10.1)"
+                          aria-label={`Perintah uji langkah ${idx + 1}`}
+                          className="font-code min-w-0 flex-1 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+                        />
+                      ) : (
+                        <code className="font-code min-w-0 flex-1 truncate text-xs text-[var(--text-primary)]">
+                          {step.command}
+                        </code>
+                      )}
+                      {step.command.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyCmd(step.id, step.command)}
+                          aria-label={`Salin perintah langkah ${idx + 1}`}
+                          className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          {copiedStepId === step.id ? (
+                            <Check className="h-3 w-3 text-[#27AE60]" strokeWidth={2} aria-hidden="true" />
+                          ) : (
+                            <Copy className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => deleteStep(step.id)}
+                    aria-label={`Hapus langkah ${idx + 1}`}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      {isAdmin && (
+        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 px-4 py-2">
+          <button
+            type="button"
+            onClick={addStep}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)] hover:underline"
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>Tambah Langkah Pengecekan</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

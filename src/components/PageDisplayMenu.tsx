@@ -1,0 +1,480 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  CheckCircle2,
+  Copy,
+  Download,
+  Eraser,
+  FileDown,
+  LayoutTemplate,
+  Link2,
+  Lock,
+  Maximize2,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  Printer,
+  RotateCcw,
+  Trash2,
+  Unlock,
+  Upload,
+} from "lucide-react";
+import type { AccessRole, PageFont } from "@/types/workspace";
+
+interface PageDisplayMenuProps {
+  role: AccessRole;
+  hasActivePage: boolean;
+  fontFamily: PageFont;
+  fullWidth: boolean;
+  smallText: boolean;
+  focusMode: boolean;
+  isPinned?: boolean;
+  isLocked?: boolean;
+  readStatusLabel?: string;
+  trashCount: number;
+  onChangeFont: (font: PageFont) => void;
+  onToggleFullWidth: () => void;
+  onToggleSmallText: () => void;
+  onToggleFocusMode: () => void;
+  onTogglePin?: () => void;
+  onToggleLock?: () => void;
+  onCycleReadStatus?: () => void;
+  onCopyLink?: () => void;
+  onExportMarkdown?: () => void;
+  onPrintPage?: () => void;
+  onEditTitleAndIcon?: () => void;
+  onInsertAllBlocksShowcase?: () => void;
+  onClearAllBlocks?: () => void;
+  onDuplicatePage?: () => void;
+  onMoveToTrash?: () => void;
+  onQuickBackupJson?: () => void;
+  onOpenBackup: () => void;
+  onOpenTrash: () => void;
+  onResetLocalMarks: () => void;
+}
+
+const FONT_OPTIONS: Array<{ value: PageFont; label: string; sample: string }> = [
+  { value: "sans", label: "Sans-Serif", sample: "Aa" },
+  { value: "serif", label: "Serif", sample: "Aa" },
+  { value: "mono", label: "Monospace", sample: "Aa" },
+];
+
+export function PageDisplayMenu({
+  role,
+  hasActivePage,
+  fontFamily,
+  fullWidth,
+  smallText,
+  focusMode,
+  isPinned,
+  isLocked,
+  readStatusLabel,
+  trashCount,
+  onChangeFont,
+  onToggleFullWidth,
+  onToggleSmallText,
+  onToggleFocusMode,
+  onTogglePin,
+  onToggleLock,
+  onCycleReadStatus,
+  onCopyLink,
+  onExportMarkdown,
+  onPrintPage,
+  onEditTitleAndIcon,
+  onInsertAllBlocksShowcase,
+  onClearAllBlocks,
+  onDuplicatePage,
+  onMoveToTrash,
+  onQuickBackupJson,
+  onOpenBackup,
+  onOpenTrash,
+  onResetLocalMarks,
+}: PageDisplayMenuProps) {
+  const [open, setOpen] = useState(false);
+  const [confirmClearBlocks, setConfirmClearBlocks] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmClearBlocks(false);
+      return;
+    }
+
+    function handleClickOutside(event: MouseEvent) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+
+    window.addEventListener("mousedown", handleClickOutside);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  function runAndClose(action: () => void) {
+    setOpen(false);
+    action();
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Menu pengaturan dan utilitas"
+        title="Pengaturan dan utilitas"
+        className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+      >
+        <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label="Opsi halaman dan workspace"
+          className="absolute right-0 top-10 z-40 max-h-[calc(100dvh-4.5rem)] w-64 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 shadow-lg"
+        >
+          {hasActivePage && (
+            <>
+              <p className="px-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                Gaya Huruf Halaman
+              </p>
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                {FONT_OPTIONS.map((option) => {
+                  const active = fontFamily === option.value;
+                  const fontClass =
+                    option.value === "serif"
+                      ? "font-editorial"
+                      : option.value === "mono"
+                        ? "font-code"
+                        : "";
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => onChangeFont(option.value)}
+                      className={`flex min-h-[40px] flex-col items-center justify-center rounded-[6px] border px-2 py-1 text-xs transition-colors ${
+                        active
+                          ? "border-[var(--accent)] bg-[var(--bg-active)] font-medium text-[var(--accent)]"
+                          : "border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <span className={`text-sm ${fontClass}`}>{option.sample}</span>
+                      <span className="mt-0.5 text-[10px]">{option.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-2.5 space-y-0.5 border-t border-[var(--border-subtle)] pt-2">
+                {onTogglePin && (
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={Boolean(isPinned)}
+                    onClick={onTogglePin}
+                    className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] md:hidden"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Pin className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{isPinned ? "Disematkan" : "Sematkan Halaman"}</span>
+                    </span>
+                  </button>
+                )}
+
+                {onCycleReadStatus && readStatusLabel && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={onCycleReadStatus}
+                    className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] md:hidden"
+                  >
+                    <span className="flex items-center gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{readStatusLabel}</span>
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={fullWidth}
+                  onClick={onToggleFullWidth}
+                  className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span>Lebar Penuh</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[11px] ${
+                      fullWidth
+                        ? "bg-[var(--accent)] text-[var(--accent-contrast)]"
+                        : "bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {fullWidth ? "Aktif" : "Standar"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={smallText}
+                  onClick={onToggleSmallText}
+                  className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span>Teks Kecil</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[11px] ${
+                      smallText
+                        ? "bg-[var(--accent)] text-[var(--accent-contrast)]"
+                        : "bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {smallText ? "Aktif" : "Normal"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runAndClose(onToggleFocusMode)}
+                  className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{focusMode ? "Keluar Mode Fokus" : "Mode Fokus"}</span>
+                  </span>
+                  <span className="hidden text-[11px] text-[var(--text-secondary)] sm:inline">
+                    Ctrl+Shift+F
+                  </span>
+                </button>
+
+                {onCopyLink && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onCopyLink)}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Salin Tautan Halaman</span>
+                  </button>
+                )}
+
+                {onExportMarkdown && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onExportMarkdown)}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <FileDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Ekspor Markdown (.md)</span>
+                  </button>
+                )}
+
+                {onPrintPage && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onPrintPage)}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Printer className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Cetak / Simpan PDF</span>
+                  </button>
+                )}
+
+                {role === "admin" && onEditTitleAndIcon && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onEditTitleAndIcon)}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Ubah Nama &amp; Ikon</span>
+                  </button>
+                )}
+
+                {role === "admin" && onInsertAllBlocksShowcase && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onInsertAllBlocksShowcase)}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <LayoutTemplate className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Sisipkan Template Uji Semua Blok</span>
+                  </button>
+                )}
+
+                {role === "admin" && onClearAllBlocks && (
+                  confirmClearBlocks ? (
+                    <div className="rounded-[6px] border border-[var(--danger)]/35 bg-[var(--danger-bg)] p-2">
+                      <p className="text-[11px] font-medium text-[var(--danger)]">
+                        Kosongkan semua blok di halaman ini?
+                      </p>
+                      <div className="mt-1.5 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => runAndClose(onClearAllBlocks)}
+                          className="min-h-[28px] flex-1 rounded-[5px] bg-[var(--danger)] px-2 text-[11px] font-medium text-white hover:opacity-90"
+                        >
+                          Ya, Hapus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearBlocks(false)}
+                          className="min-h-[28px] rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => setConfirmClearBlocks(true)}
+                      className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+                    >
+                      <Eraser className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Hapus Semua Blok di Halaman Ini</span>
+                    </button>
+                  )
+                )}
+
+                {role === "admin" && onToggleLock && (
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={Boolean(isLocked)}
+                    onClick={() => runAndClose(onToggleLock)}
+                    className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <span className="flex items-center gap-2">
+                      {isLocked ? (
+                        <Unlock className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <Lock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span>{isLocked ? "Buka Kunci Halaman" : "Kunci Halaman"}</span>
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[11px] ${
+                        isLocked
+                          ? "bg-[var(--accent)] text-[var(--accent-contrast)]"
+                          : "bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {isLocked ? "Terkunci" : "Edit"}
+                    </span>
+                  </button>
+                )}
+
+                {role === "admin" && onDuplicatePage && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onDuplicatePage)}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Duplikat Halaman</span>
+                  </button>
+                )}
+
+                {role === "admin" && onMoveToTrash && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onMoveToTrash)}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Pindah ke Sampah</span>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+
+          <div
+            className={`space-y-0.5 ${
+              hasActivePage ? "mt-2 border-t border-[var(--border-subtle)] pt-2" : ""
+            }`}
+          >
+            {role === "admin" && (
+              <>
+                {onQuickBackupJson && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onQuickBackupJson)}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Cadangkan Semua Data (.json)</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runAndClose(onOpenBackup)}
+                  className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Pulihkan / Kelola Backup</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runAndClose(onOpenTrash)}
+                  className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Trash2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Sampah</span>
+                  </span>
+                  {trashCount > 0 && (
+                    <span className="rounded-full bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                      {trashCount}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => runAndClose(onResetLocalMarks)}
+              className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>Reset Lokal</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

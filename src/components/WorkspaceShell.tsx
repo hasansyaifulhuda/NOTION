@@ -1,0 +1,2529 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  FolderPlus,
+  Globe,
+  Home,
+  ListPlus,
+  Loader2,
+  Lock,
+  LogOut,
+  Minimize2,
+  Moon,
+  Pin,
+  Plus,
+  RefreshCw,
+  Search,
+  Sun,
+  Trash2,
+  WifiOff,
+  Wrench,
+} from "lucide-react";
+import {
+  getCurrentAuthState,
+  GUEST_STATE,
+  signOutAdmin,
+  type AuthState,
+} from "@/lib/auth";
+import {
+  createDefaultPageMark,
+  getAllPageMarks,
+  getCachedPages,
+  getDevicePreference,
+  removeCachedPage,
+  replaceCachedPages,
+  resetAllDeviceMarks,
+  setDevicePreference,
+  upsertCachedPage,
+  upsertPageMark,
+} from "@/lib/storage/dexie";
+import {
+  buildSlug,
+  createRemotePage,
+  deleteRemotePagePermanently,
+  fetchRemotePages,
+  isSupabaseConfigured,
+  updateRemotePage,
+} from "@/lib/storage/supabase";
+import type {
+  AccessRole,
+  FolderContentSection,
+  PageFont,
+  PageMark,
+  ReadStatus,
+  ThemeMode,
+  TiptapDocument,
+  WorkspacePage,
+} from "@/types/workspace";
+import { AdminLoginModal } from "@/components/AdminLoginModal";
+import { BackupModal } from "@/components/BackupModal";
+import { CommandPalette } from "@/components/CommandPalette";
+import {
+  blocksToMarkdown,
+  collectSubtreeIds,
+  DEFAULT_FOLDER_CATEGORIES,
+  getAncestorChain,
+  getFolderContentSections,
+  getFolderSectionId,
+  getItemGroupSectionId,
+  getPageDepth,
+  isFolderPage,
+  isLegacyMainSection,
+  isPageAccessibleToRole,
+  isSectionPage,
+  mergePageDocMeta,
+  parseBlocksFromPage,
+  resolveFolderSectionId,
+} from "@/lib/blocks";
+import { buildJsonBackup, downloadTextFile } from "@/lib/storage/gdrive";
+import {
+  loadOfflinePagesSnapshot,
+  saveOfflinePagesSnapshot,
+} from "@/lib/storage/offlineCache";
+import { BlockEditor } from "@/components/editor/BlockEditor";
+import { BLOCK_MENU_GROUPS } from "@/components/editor/BlockCatalog";
+import { MobileTocButton, type TocHeading } from "@/components/editor/HeadingMinibar";
+import {
+  FolderMaterialsList,
+  SiblingPageNav,
+} from "@/components/FolderMaterialsList";
+import { FolderSectionModal } from "@/components/FolderSectionModal";
+import {
+  HomeDirectoryView,
+  type FolderSectionItem,
+  type HomeTab,
+} from "@/components/HomeDirectoryView";
+import { MaterialFormModal } from "@/components/MaterialFormModal";
+import { PageDisplayMenu } from "@/components/PageDisplayMenu";
+import { IconPickerModal, PageIcon } from "@/components/PageIcon";
+import { PageProperties } from "@/components/PageProperties";
+import { SidePeekDrawer } from "@/components/SidePeekDrawer";
+import { NetworkToolsModal } from "@/components/tools/NetworkToolsModal";
+import { TopPillToast } from "@/components/TopPillToast";
+import { TrashModal } from "@/components/TrashModal";
+
+type LoadStatus = "loading" | "ready" | "error";
+
+const NEXT_READ_STATUS: Record<ReadStatus, ReadStatus> = {
+  none: "reading",
+  reading: "done",
+  done: "none",
+};
+
+const READ_STATUS_LABEL: Record<ReadStatus, string> = {
+  none: "Tandai Baca",
+  reading: "Sedang Dipelajari",
+  done: "Sudah Dibaca",
+};
+
+function syncUrlQuery(slug: string | null) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (slug) {
+    url.searchParams.set("page", slug);
+  } else {
+    url.searchParams.delete("page");
+  }
+  window.history.replaceState(null, "", url.toString());
+}
+
+export function WorkspaceShell() {
+  const [auth, setAuth] = useState<AuthState>(GUEST_STATE);
+  const [theme, setTheme] = useState<ThemeMode>("light");
+  const [homeTab, setHomeTab] = useState<HomeTab>("public");
+
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [iconPickerPage, setIconPickerPage] = useState<WorkspacePage | null>(null);
+  const [materialModal, setMaterialModal] = useState<
+    | { mode: "create"; kind: "file" | "folder"; parentId: string; isPublished: boolean }
+    | { mode: "edit"; page: WorkspacePage }
+    | null
+  >(null);
+  const [sectionModal, setSectionModal] = useState<
+    | { mode: "create" }
+    | { mode: "edit"; section: FolderContentSection }
+    | null
+  >(null);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [trashModalOpen, setTrashModalOpen] = useState(false);
+  const [toolsModalOpen, setToolsModalOpen] = useState(false);
+  const [sidePeekPage, setSidePeekPage] = useState<WorkspacePage | null>(null);
+  const [addBlockMenuOpen, setAddBlockMenuOpen] = useState(false);
+  const addBlockMenuRef = useRef<HTMLDivElement>(null);
+
+  const [pages, setPages] = useState<WorkspacePage[]>([]);
+  const [activePageId, setActivePageId] = useState<string | null>(null);
+  const [navHistory, setNavHistory] = useState<{
+    stack: Array<string | null>;
+    index: number;
+  }>({ stack: [null], index: 0 });
+
+  const [pageMarks, setPageMarks] = useState<Record<string, PageMark>>({});
+
+  const [status, setStatus] = useState<LoadStatus>("loading");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [isOffline, setIsOffline] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+
+  const saveTimersRef = useRef<Map<string, number>>(new Map());
+  const pendingPatchesRef = useRef<
+    Map<
+      string,
+      Partial<Pick<WorkspacePage, "title" | "content_md" | "blocks" | "cover_url">>
+    >
+  >(new Map());
+  const inFlightCloudSavesRef = useRef<Set<Promise<void>>>(new Set());
+  const pendingCloudSavesRef = useRef(0);
+  const pagesRef = useRef<WorkspacePage[]>([]);
+  pagesRef.current = pages;
+  const authRoleRef = useRef<AccessRole>(auth.role);
+  authRoleRef.current = auth.role;
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const focusTitleOnIdRef = useRef<string | null>(null);
+
+  const supabaseReady = isSupabaseConfigured();
+
+  const applyTheme = useCallback((nextTheme: ThemeMode) => {
+    setTheme(nextTheme);
+    document.documentElement.setAttribute("data-theme", nextTheme);
+  }, []);
+
+  const navigateToTarget = useCallback(
+    (
+      targetId: string | null,
+      pagesList?: WorkspacePage[],
+      historyMode: "push" | "skip" = "push"
+    ) => {
+      const source = pagesList ?? pagesRef.current;
+      const sourceById = new Map(source.map((item) => [item.id, item]));
+      const rawTarget = targetId ? sourceById.get(targetId) ?? null : null;
+      const allowedTarget =
+        rawTarget && isPageAccessibleToRole(rawTarget, sourceById, authRoleRef.current)
+          ? rawTarget
+          : null;
+      const safeTargetId = allowedTarget ? allowedTarget.id : null;
+
+      setActivePageId(safeTargetId);
+      setSidePeekPage(null);
+      setSaveState((prev) => (prev === "saved" ? "idle" : prev));
+
+      if (historyMode === "push") {
+        setNavHistory((prev) => {
+          if (prev.stack[prev.index] === safeTargetId) return prev;
+          const nextStack = [...prev.stack.slice(0, prev.index + 1), safeTargetId];
+          return { stack: nextStack, index: nextStack.length - 1 };
+        });
+      }
+
+      syncUrlQuery(allowedTarget?.slug ?? null);
+    },
+    []
+  );
+
+  const navigateToPage = useCallback(
+    (pageId: string, pagesList?: WorkspacePage[]) => {
+      navigateToTarget(pageId, pagesList, "push");
+    },
+    [navigateToTarget]
+  );
+
+  const navigateToHome = useCallback(() => {
+    navigateToTarget(null, undefined, "push");
+  }, [navigateToTarget]);
+
+  const syncFromSupabase = useCallback(async (includeDrafts: boolean) => {
+    if (!isSupabaseConfigured()) {
+      setStatus("ready");
+      setSyncMessage("Menampilkan cache lokal. Konfigurasi Supabase belum diisi.");
+      return;
+    }
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      const offlinePages = loadOfflinePagesSnapshot(includeDrafts);
+      if (offlinePages.length > 0 && pagesRef.current.length === 0) {
+        setPages(offlinePages);
+      }
+      setIsOffline(true);
+      setStatus("ready");
+      return;
+    }
+
+    setSyncing(true);
+    setErrorMessage(null);
+    try {
+      const remote = await fetchRemotePages(includeDrafts);
+      const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+      const nowMs = Date.now();
+      const expiredRoots = includeDrafts
+        ? remote.filter(
+            (item) =>
+              isLegacyMainSection(item) ||
+              (Boolean(item.deleted_at) &&
+                !Number.isNaN(Date.parse(item.deleted_at!)) &&
+                nowMs - Date.parse(item.deleted_at!) > THIRTY_DAYS_MS)
+          )
+        : [];
+      const expiredIds =
+        expiredRoots.length > 0
+          ? collectSubtreeIds(
+              remote,
+              expiredRoots.map((item) => item.id)
+            )
+          : new Set<string>();
+      if (expiredIds.size > 0) {
+        // Delete deepest descendants before parent folders to keep referential integrity clean.
+        const remoteDepthMap = new Map(remote.map((item) => [item.id, item]));
+        const toPurge = remote
+          .filter((item) => expiredIds.has(item.id))
+          .sort(
+            (a, b) =>
+              getPageDepth(b, remoteDepthMap) - getPageDepth(a, remoteDepthMap)
+          );
+        for (const item of toPurge) {
+          try {
+            await deleteRemotePagePermanently(item.id);
+          } catch {
+            // Ignore already-cascaded rows in PostgreSQL.
+          }
+        }
+      }
+      const cleanedRemote =
+        expiredIds.size > 0
+          ? remote.filter((item) => !expiredIds.has(item.id))
+          : remote;
+
+      await replaceCachedPages(cleanedRemote);
+      saveOfflinePagesSnapshot(cleanedRemote);
+      setPages(cleanedRemote);
+      setIsOffline(false);
+
+      const remoteById = new Map(cleanedRemote.map((item) => [item.id, item]));
+      const roleForSync: AccessRole = includeDrafts ? "admin" : "guest";
+      const accessible = cleanedRemote.filter((item) =>
+        isPageAccessibleToRole(item, remoteById, roleForSync)
+      );
+      const urlSlug =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("page")
+          : null;
+      const matchedBySlug = urlSlug
+        ? accessible.find((item) => item.slug === urlSlug)
+        : null;
+
+      if (urlSlug && !matchedBySlug) {
+        syncUrlQuery(null);
+      }
+
+      setActivePageId((prev) => {
+        const nextId = matchedBySlug
+          ? matchedBySlug.id
+          : prev && accessible.some((item) => item.id === prev)
+            ? prev
+            : null;
+        if (nextId !== prev) {
+          setNavHistory({ stack: [nextId], index: 0 });
+        }
+        return nextId;
+      });
+
+      setStatus("ready");
+      setSyncMessage("Sync berhasil diperbarui dari Database.");
+    } catch (error) {
+      const fallbackPages =
+        pagesRef.current.length > 0
+          ? pagesRef.current
+          : loadOfflinePagesSnapshot(includeDrafts);
+      if (fallbackPages.length > 0) {
+        if (pagesRef.current.length === 0) setPages(fallbackPages);
+        setIsOffline(true);
+        setStatus("ready");
+        setSyncMessage("Koneksi terputus. Menampilkan cache offline (Mode Baca).");
+      } else {
+        const message =
+          error instanceof Error ? error.message : "Gagal melakukan Sync.";
+        setErrorMessage(message);
+        setStatus((prev) => (prev === "loading" ? "error" : prev));
+      }
+    } finally {
+      setSyncing(false);
+    }
+  }, []);
+
+  // Register lightweight PWA Service Worker and monitor online/offline connectivity.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsOffline(!navigator.onLine);
+
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/sw.js").catch(() => {
+        // Ignore registration issues in unsupported or private environments.
+      });
+    }
+
+    function handleOnline() {
+      setIsOffline(false);
+      void syncFromSupabase(authRoleRef.current === "admin");
+    }
+    function handleOffline() {
+      setIsOffline(true);
+    }
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [syncFromSupabase]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function bootstrap() {
+      const [savedTheme, marks, authState] = await Promise.all([
+        getDevicePreference("theme"),
+        getAllPageMarks(),
+        getCurrentAuthState(),
+      ]);
+
+      if (!active) return;
+
+      if (savedTheme === "dark" || savedTheme === "light") {
+        applyTheme(savedTheme);
+      }
+
+      setPageMarks(marks);
+      setAuth(authState);
+
+      const includeDrafts = authState.role === "admin";
+      const dexieCached = await getCachedPages(includeDrafts);
+      const cached =
+        dexieCached.length > 0
+          ? dexieCached
+          : loadOfflinePagesSnapshot(includeDrafts);
+
+      if (active && cached.length > 0) {
+        const cachedById = new Map(cached.map((item) => [item.id, item]));
+        const accessible = cached.filter((item) =>
+          isPageAccessibleToRole(item, cachedById, authState.role)
+        );
+        setPages(cached);
+
+        const urlSlug =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("page")
+            : null;
+        const matched = urlSlug
+          ? accessible.find((item) => item.slug === urlSlug)
+          : null;
+
+        if (matched) {
+          setActivePageId(matched.id);
+        } else if (urlSlug && !navigator.onLine) {
+          syncUrlQuery(null);
+        }
+        setStatus("ready");
+      }
+
+      await syncFromSupabase(includeDrafts);
+    }
+
+    void bootstrap();
+    return () => {
+      active = false;
+    };
+  }, [applyTheme, syncFromSupabase]);
+
+  // Close "+ Tambah Blok" popover on outside click or Escape.
+  useEffect(() => {
+    if (!addBlockMenuOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      if (
+        addBlockMenuRef.current &&
+        !addBlockMenuRef.current.contains(event.target as Node)
+      ) {
+        setAddBlockMenuOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setAddBlockMenuOpen(false);
+    }
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [addBlockMenuOpen]);
+
+  // Global keyboard shortcuts: Ctrl+K, Ctrl+Shift+F
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandOpen((prev) => !prev);
+        return;
+      }
+      if (mod && event.shiftKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setFocusMode((prev) => !prev);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  const pagesById = useMemo(
+    () => new Map(pages.map((item) => [item.id, item])),
+    [pages]
+  );
+
+  const visiblePages = useMemo(
+    () => pages.filter((item) => !item.deleted_at),
+    [pages]
+  );
+
+  const sectionPages = useMemo(
+    () =>
+      visiblePages.filter(
+        (item) => isSectionPage(item) && !isLegacyMainSection(item)
+      ),
+    [visiblePages]
+  );
+
+  const contentPages = useMemo(
+    () =>
+      pages.filter((item) => isPageAccessibleToRole(item, pagesById, auth.role)),
+    [pages, pagesById, auth.role]
+  );
+
+  const trashedPages = useMemo(
+    () => pages.filter((item) => Boolean(item.deleted_at) && !isSectionPage(item)),
+    [pages]
+  );
+
+  const rootFolders = useMemo(
+    () => contentPages.filter((item) => item.parent_id === null),
+    [contentPages]
+  );
+
+  const activePage = useMemo(
+    () => contentPages.find((item) => item.id === activePageId) ?? null,
+    [contentPages, activePageId]
+  );
+
+  // Guard: if active page becomes inaccessible (e.g. Guest deep-link to Private/Trash or parent turned Private), return safely to Home.
+  useEffect(() => {
+    if (status !== "ready") return;
+    if (activePageId !== null && !contentPages.some((item) => item.id === activePageId)) {
+      setActivePageId(null);
+      setNavHistory({ stack: [null], index: 0 });
+      syncUrlQuery(null);
+    }
+  }, [status, activePageId, contentPages]);
+
+  const activePageIsFolder = useMemo(
+    () => (activePage ? isFolderPage(activePage) : false),
+    [activePage]
+  );
+
+  const activeAncestors = useMemo(
+    () => (activePage ? getAncestorChain(activePage, pagesById) : []),
+    [activePage, pagesById]
+  );
+
+  const activeFolderSections = useMemo(
+    () =>
+      activePage && activePageIsFolder
+        ? getFolderContentSections(activePage)
+        : [],
+    [activePage, activePageIsFolder]
+  );
+
+  const modalParentSections = useMemo(() => {
+    if (!materialModal) return [];
+    const parentId =
+      materialModal.mode === "create"
+        ? materialModal.parentId
+        : materialModal.page.parent_id;
+    if (!parentId) return [];
+    const parentFolder = pagesById.get(parentId);
+    return parentFolder ? getFolderContentSections(parentFolder) : [];
+  }, [materialModal, pagesById]);
+
+  useEffect(() => {
+    if (
+      activePage &&
+      focusTitleOnIdRef.current === activePage.id &&
+      auth.role === "admin"
+    ) {
+      focusTitleOnIdRef.current = null;
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+    }
+  }, [activePage, auth.role]);
+
+  const activeMark: PageMark | null = useMemo(() => {
+    if (!activePage) return null;
+    return pageMarks[activePage.id] ?? createDefaultPageMark(activePage.id);
+  }, [activePage, pageMarks]);
+
+  const isPageLocked = Boolean(activeMark?.is_locked);
+  const effectiveRole: AccessRole =
+    auth.role === "admin" && !isPageLocked && !isOffline ? "admin" : "guest";
+
+  const sidePeekChildPages = useMemo(() => {
+    if (!sidePeekPage || !isFolderPage(sidePeekPage)) return [];
+    return contentPages
+      .filter((item) => item.parent_id === sidePeekPage.id)
+      .sort(
+        (a, b) =>
+          a.position - b.position ||
+          a.created_at.localeCompare(b.created_at)
+      );
+  }, [sidePeekPage, contentPages]);
+
+  const updateMark = useCallback(
+    async (
+      pageId: string,
+      patch: Partial<Omit<PageMark, "page_id" | "updated_at">>
+    ) => {
+      const updated = await upsertPageMark(pageId, patch);
+      setPageMarks((prev) => ({ ...prev, [pageId]: updated }));
+    },
+    []
+  );
+
+  async function handleToggleTheme() {
+    const next: ThemeMode = theme === "light" ? "dark" : "light";
+    applyTheme(next);
+    await setDevicePreference("theme", next);
+  }
+
+  async function handleLogout() {
+    await flushPendingCloudSync();
+    await signOutAdmin();
+    setAuth(GUEST_STATE);
+    setHomeTab("public");
+    setSyncMessage("Keluar dari Mode Admin. Kembali ke Mode Baca.");
+    await syncFromSupabase(false);
+  }
+
+  async function handleAuthenticated(nextAuth: AuthState) {
+    setAuth(nextAuth);
+    setSyncMessage("Berhasil masuk sebagai Admin.");
+    await syncFromSupabase(true);
+  }
+
+  async function persistAdminCreate(
+    draft: Omit<WorkspacePage, "created_at" | "updated_at">,
+    openAfterCreate = true,
+    silent = false
+  ): Promise<WorkspacePage | null> {
+    setErrorMessage(null);
+    try {
+      const created = supabaseReady
+        ? await createRemotePage(draft)
+        : {
+            ...draft,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+      await upsertCachedPage(created);
+      const nextPages = [...pagesRef.current, created];
+      setPages(nextPages);
+      saveOfflinePagesSnapshot(nextPages);
+      if (openAfterCreate) {
+        if (!isFolderPage(created)) {
+          focusTitleOnIdRef.current = created.id;
+        }
+        navigateToPage(created.id, nextPages);
+      }
+      if (!silent) {
+        setSyncMessage(`"${created.title}" ditambahkan.`);
+      }
+      return created;
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Gagal membuat halaman."
+      );
+      return null;
+    }
+  }
+
+  async function persistAdminPatch(
+    page: WorkspacePage,
+    patch: Partial<
+      Pick<
+        WorkspacePage,
+        | "parent_id"
+        | "title"
+        | "icon"
+        | "cover_url"
+        | "content_md"
+        | "blocks"
+        | "position"
+        | "is_published"
+        | "deleted_at"
+      >
+    >,
+    successLabel: string
+  ) {
+    setErrorMessage(null);
+    try {
+      const updated = supabaseReady
+        ? await updateRemotePage(page.id, patch)
+        : { ...page, ...patch, updated_at: new Date().toISOString() };
+      await upsertCachedPage(updated);
+      setPages((prev) => {
+        const next = prev.map((item) => (item.id === updated.id ? updated : item));
+        saveOfflinePagesSnapshot(next);
+        return next;
+      });
+      if (patch.deleted_at && activePageId === page.id) {
+        navigateToTarget(page.parent_id ?? null);
+      }
+      if (successLabel) {
+        setSyncMessage(successLabel);
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Gagal memperbarui halaman."
+      );
+    }
+  }
+
+  async function materializeVirtualCategories(
+    categories: FolderSectionItem[]
+  ): Promise<Map<string, string>> {
+    const idMap = new Map<string, string>();
+    for (let i = 0; i < categories.length; i++) {
+      const cat = categories[i]!;
+      const created = await persistAdminCreate(
+        {
+          id: crypto.randomUUID(),
+          parent_id: null,
+          slug: buildSlug(`kategori-${cat.title}`),
+          title: cat.title,
+          icon: null,
+          cover_url: null,
+          content_md: "",
+          blocks: {
+            type: "doc",
+            content: [],
+            meta: { is_section: true, is_public: cat.isPublic },
+          },
+          position: i,
+          is_published: true,
+          deleted_at: null,
+        },
+        false,
+        true
+      );
+      if (created) idMap.set(cat.id, created.id);
+    }
+
+    const existingFolders = pagesRef.current.filter(
+      (p) => !p.deleted_at && !isSectionPage(p) && p.parent_id === null
+    );
+    for (const folder of existingFolders) {
+      const resolvedVirtual = resolveFolderSectionId(folder, categories);
+      const mappedId = resolvedVirtual ? idMap.get(resolvedVirtual) : undefined;
+      if (mappedId) {
+        const nextBlocks = mergePageDocMeta(folder.blocks, { section_id: mappedId });
+        await persistAdminPatch(folder, { blocks: nextBlocks }, "");
+      }
+    }
+    return idMap;
+  }
+
+  async function handleCreateFolderInline(
+    title: string,
+    isPublished: boolean,
+    sectionId?: string
+  ) {
+    if (auth.role !== "admin" || isOffline) return;
+    let resolvedSectionId = sectionId;
+    if (
+      sectionPages.length === 0 &&
+      resolvedSectionId &&
+      DEFAULT_FOLDER_CATEGORIES.some((c) => c.id === resolvedSectionId)
+    ) {
+      const idMap = await materializeVirtualCategories(
+        DEFAULT_FOLDER_CATEGORIES.map((c) => ({
+          ...c,
+          isPublic: true,
+          isVirtual: true,
+        }))
+      );
+      resolvedSectionId = idMap.get(resolvedSectionId) ?? resolvedSectionId;
+    }
+
+    await persistAdminCreate(
+      {
+        id: crypto.randomUUID(),
+        parent_id: null,
+        slug: buildSlug(title),
+        title,
+        icon: "lucide:Folder",
+        cover_url: null,
+        content_md: "",
+        blocks: {
+          type: "doc",
+          content: [{ type: "paragraph" }],
+          ...(resolvedSectionId ? { meta: { section_id: resolvedSectionId } } : {}),
+        },
+        position: pagesRef.current.length,
+        is_published: isPublished,
+        deleted_at: null,
+      },
+      false
+    );
+  }
+
+  async function handleCreateFilter(
+    title: string,
+    isPublic: boolean,
+    currentCategories: FolderSectionItem[]
+  ) {
+    if (auth.role !== "admin" || isOffline) return;
+    if (sectionPages.length === 0) {
+      await materializeVirtualCategories(currentCategories);
+    }
+    await persistAdminCreate(
+      {
+        id: crypto.randomUUID(),
+        parent_id: null,
+        slug: buildSlug(`kategori-${title}`),
+        title,
+        icon: null,
+        cover_url: null,
+        content_md: "",
+        blocks: {
+          type: "doc",
+          content: [],
+          meta: { is_section: true, is_public: isPublic },
+        },
+        position: currentCategories.length,
+        is_published: true,
+        deleted_at: null,
+      },
+      false
+    );
+  }
+
+  async function handleToggleFilterVisibility(
+    section: FolderSectionItem,
+    currentCategories: FolderSectionItem[]
+  ) {
+    if (auth.role !== "admin" || isOffline) return;
+    const nextPublic = !section.isPublic;
+    const statusMsg = nextPublic
+      ? `Filter "${section.title}" diubah ke Public.`
+      : `Filter "${section.title}" diubah ke Private (tersembunyi dari Guest).`;
+
+    if (section.isVirtual || !section.page) {
+      const updated = currentCategories.map((c) =>
+        c.id === section.id ? { ...c, isPublic: nextPublic } : c
+      );
+      await materializeVirtualCategories(updated);
+      setSyncMessage(statusMsg);
+      return;
+    }
+
+    const nextBlocks = mergePageDocMeta(section.page.blocks, {
+      is_public: nextPublic,
+    });
+    await persistAdminPatch(section.page, { blocks: nextBlocks }, statusMsg);
+  }
+
+  async function handleDeleteFilter(
+    section: FolderSectionItem,
+    remainingCategories: FolderSectionItem[]
+  ) {
+    if (auth.role !== "admin" || isOffline) return;
+    if (section.isVirtual || !section.page) {
+      await materializeVirtualCategories(remainingCategories);
+      setSyncMessage(`Filter "${section.title}" dihapus.`);
+      return;
+    }
+
+    // Never delete folders when removing a filter pill: migrate category to the first remaining active filter.
+    const fallbackId = remainingCategories[0]?.id;
+    const affectedFolders = pagesRef.current.filter(
+      (f) => !isSectionPage(f) && f.parent_id === null && getFolderSectionId(f) === section.id
+    );
+    for (const folder of affectedFolders) {
+      const nextBlocks = mergePageDocMeta(folder.blocks, {
+        section_id: fallbackId,
+      });
+      await persistAdminPatch(folder, { blocks: nextBlocks }, "");
+    }
+    await handleDeletePermanent(section.page);
+    setSyncMessage(`Filter "${section.title}" dihapus. Seluruh folder tetap aman.`);
+  }
+
+  async function handleMoveFolderToSection(
+    folder: WorkspacePage,
+    targetSectionId: string,
+    currentCategories: FolderSectionItem[]
+  ) {
+    if (auth.role !== "admin" || isOffline) return;
+    let resolvedTarget = targetSectionId;
+    if (sectionPages.length === 0) {
+      const idMap = await materializeVirtualCategories(currentCategories);
+      resolvedTarget = idMap.get(targetSectionId) ?? targetSectionId;
+    }
+    const nextBlocks = mergePageDocMeta(folder.blocks, { section_id: resolvedTarget });
+    await persistAdminPatch(
+      folder,
+      { blocks: nextBlocks },
+      `Filter folder "${folder.title}" diperbarui.`
+    );
+  }
+
+  async function handleReorderFolder(
+    orderedGroup: WorkspacePage[],
+    index: number,
+    direction: "up" | "down"
+  ) {
+    if (auth.role !== "admin" || isOffline) return;
+    const targetIdx = direction === "up" ? index - 1 : index + 1;
+    const current = orderedGroup[index];
+    const neighbor = orderedGroup[targetIdx];
+    if (!current || !neighbor) return;
+
+    const currentPos = current.position === neighbor.position ? index : current.position;
+    const neighborPos =
+      current.position === neighbor.position ? targetIdx : neighbor.position;
+
+    await Promise.all([
+      persistAdminPatch(current, { position: neighborPos }, "Urutan folder diperbarui."),
+      persistAdminPatch(neighbor, { position: currentPos }, "Urutan folder diperbarui."),
+    ]);
+  }
+
+  function handleCreateMaterial(
+    parentId: string,
+    isPublished: boolean,
+    title = "Materi Baru",
+    icon: string | null = "lucide:FileText",
+    kind: "file" | "folder" = "file",
+    groupSectionId?: string
+  ) {
+    if (auth.role !== "admin") return;
+    const defaultTitle = kind === "folder" ? "Sub-Folder Baru" : "Materi Baru";
+    const cleanTitle = title.trim() || defaultTitle;
+    const meta: Record<string, unknown> = {};
+    if (kind === "folder") meta.is_folder = true;
+    if (groupSectionId) meta.group_section_id = groupSectionId;
+    void persistAdminCreate({
+      id: crypto.randomUUID(),
+      parent_id: parentId,
+      slug: buildSlug(cleanTitle),
+      title: cleanTitle,
+      icon: icon ?? (kind === "folder" ? "lucide:Folder" : "lucide:FileText"),
+      cover_url: null,
+      content_md: "",
+      blocks:
+        Object.keys(meta).length > 0
+          ? {
+              type: "doc",
+              content: [],
+              blocks: [],
+              meta,
+            }
+          : {
+              type: "doc",
+              content: [],
+              blocks: [],
+            },
+      position: pagesRef.current.length,
+      is_published: isPublished,
+      deleted_at: null,
+    });
+  }
+
+  async function handleCreateFolderSection(title: string) {
+    if (auth.role !== "admin" || !activePage || !activePageIsFolder) return;
+    const nextSections: FolderContentSection[] = [
+      ...getFolderContentSections(activePage),
+      { id: crypto.randomUUID(), title },
+    ];
+    const nextBlocks = mergePageDocMeta(activePage.blocks, {
+      content_sections: nextSections,
+    });
+    await persistAdminPatch(
+      activePage,
+      { blocks: nextBlocks },
+      `Section "${title}" ditambahkan.`
+    );
+  }
+
+  async function handleRenameFolderSection(
+    section: FolderContentSection,
+    nextTitle: string
+  ) {
+    if (auth.role !== "admin" || !activePage || !activePageIsFolder) return;
+    const nextSections = getFolderContentSections(activePage).map((s) =>
+      s.id === section.id ? { ...s, title: nextTitle } : s
+    );
+    const nextBlocks = mergePageDocMeta(activePage.blocks, {
+      content_sections: nextSections,
+    });
+    await persistAdminPatch(
+      activePage,
+      { blocks: nextBlocks },
+      `Judul section diubah ke "${nextTitle}".`
+    );
+  }
+
+  async function handleMoveFolderSection(
+    index: number,
+    direction: "up" | "down"
+  ) {
+    if (auth.role !== "admin" || !activePage || !activePageIsFolder) return;
+    const current = [...getFolderContentSections(activePage)];
+    const targetIdx = direction === "up" ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= current.length) return;
+    const [moved] = current.splice(index, 1);
+    if (!moved) return;
+    current.splice(targetIdx, 0, moved);
+    const nextBlocks = mergePageDocMeta(activePage.blocks, {
+      content_sections: current,
+    });
+    await persistAdminPatch(
+      activePage,
+      { blocks: nextBlocks },
+      "Urutan section diperbarui."
+    );
+  }
+
+  async function handleDeleteFolderSection(section: FolderContentSection) {
+    if (auth.role !== "admin" || !activePage || !activePageIsFolder) return;
+    // Keep all files safe: clear group_section_id so they move to the general list.
+    const affectedChildren = pagesRef.current.filter(
+      (p) =>
+        p.parent_id === activePage.id &&
+        !p.deleted_at &&
+        getItemGroupSectionId(p) === section.id
+    );
+    for (const child of affectedChildren) {
+      const nextChildBlocks = mergePageDocMeta(child.blocks, {
+        group_section_id: undefined,
+      });
+      await persistAdminPatch(child, { blocks: nextChildBlocks }, "");
+    }
+    const nextSections = getFolderContentSections(activePage).filter(
+      (s) => s.id !== section.id
+    );
+    const nextBlocks = mergePageDocMeta(activePage.blocks, {
+      content_sections: nextSections,
+    });
+    await persistAdminPatch(
+      activePage,
+      { blocks: nextBlocks },
+      `Section "${section.title}" dihapus. Seluruh file di dalamnya tetap aman.`
+    );
+  }
+
+  async function handleRestoreBackupPages(restoredPages: WorkspacePage[]) {
+    if (auth.role !== "admin") return;
+    await replaceCachedPages(restoredPages);
+    setPages(restoredPages);
+    if (supabaseReady) {
+      for (const item of restoredPages) {
+        const exists = pages.some((p) => p.id === item.id);
+        if (exists) {
+          await updateRemotePage(item.id, {
+            parent_id: item.parent_id,
+            title: item.title,
+            icon: item.icon,
+            cover_url: item.cover_url,
+            content_md: item.content_md,
+            blocks: item.blocks,
+            position: item.position,
+            is_published: item.is_published,
+            deleted_at: item.deleted_at,
+          });
+        } else {
+          await createRemotePage({
+            id: item.id,
+            parent_id: item.parent_id,
+            slug: item.slug,
+            title: item.title,
+            icon: item.icon,
+            cover_url: item.cover_url,
+            content_md: item.content_md,
+            blocks: item.blocks,
+            position: item.position,
+            is_published: item.is_published,
+            deleted_at: item.deleted_at,
+          });
+        }
+      }
+    }
+    setSyncMessage(`Berhasil memulihkan ${restoredPages.length} halaman.`);
+  }
+
+  async function handleDuplicatePage(page: WorkspacePage) {
+    if (auth.role !== "admin") return;
+    const title = `${page.title} (Salinan)`;
+    await persistAdminCreate({
+      id: crypto.randomUUID(),
+      parent_id: page.parent_id,
+      slug: buildSlug(title),
+      title,
+      icon: page.icon,
+      cover_url: page.cover_url,
+      content_md: page.content_md,
+      blocks: page.blocks,
+      position: pages.length,
+      is_published: page.is_published,
+      deleted_at: null,
+    });
+  }
+
+  async function handleMoveToTrash(target: WorkspacePage) {
+    if (auth.role !== "admin") return;
+    setErrorMessage(null);
+    const now = new Date().toISOString();
+    const allPages = pagesRef.current;
+    const idsToTrash = collectSubtreeIds(allPages, [target.id]);
+    const targets = allPages.filter((item) => idsToTrash.has(item.id) && !item.deleted_at);
+    if (targets.length === 0) return;
+
+    try {
+      const updatedMap = new Map<string, WorkspacePage>();
+      for (const item of targets) {
+        const updated = supabaseReady
+          ? await updateRemotePage(item.id, { deleted_at: now })
+          : { ...item, deleted_at: now, updated_at: now };
+        await upsertCachedPage(updated);
+        updatedMap.set(updated.id, updated);
+      }
+
+      setPages((prev) => {
+        const next = prev.map((item) => updatedMap.get(item.id) ?? item);
+        saveOfflinePagesSnapshot(next);
+        return next;
+      });
+
+      if (activePageId && idsToTrash.has(activePageId)) {
+        navigateToTarget(target.parent_id ?? null);
+      }
+      if (sidePeekPage && idsToTrash.has(sidePeekPage.id)) {
+        setSidePeekPage(null);
+      }
+
+      const childCount = targets.length - 1;
+      setSyncMessage(
+        childCount > 0
+          ? `Folder "${target.title}" beserta ${childCount} file materi dipindahkan ke Sampah.`
+          : `"${target.title}" dipindahkan ke Sampah.`
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Gagal memindahkan ke Sampah."
+      );
+    }
+  }
+
+  async function handleRestoreFromTrash(target: WorkspacePage) {
+    if (auth.role !== "admin") return;
+    setErrorMessage(null);
+    const now = new Date().toISOString();
+    const allPages = pagesRef.current;
+    const allById = new Map(allPages.map((p) => [p.id, p]));
+
+    try {
+      const originalParent = target.parent_id ? allById.get(target.parent_id) ?? null : null;
+      const parentIsActive =
+        target.parent_id === null ||
+        Boolean(originalParent && !originalParent.deleted_at && !isSectionPage(originalParent));
+      const fallbackFolder = !parentIsActive ? rootFolders[0] ?? null : null;
+
+      // Case 1: Restoring a Folder or Sub-Folder -> cascade restore all trashed descendants (shallowest first).
+      if (isFolderPage(target)) {
+        const idsToRestore = collectSubtreeIds(allPages, [target.id]);
+        const targets = allPages
+          .filter((item) => idsToRestore.has(item.id) && Boolean(item.deleted_at))
+          .sort((a, b) => getPageDepth(a, allById) - getPageDepth(b, allById));
+
+        const updatedMap = new Map<string, WorkspacePage>();
+        for (const item of targets) {
+          const patch =
+            item.id === target.id && !parentIsActive
+              ? { deleted_at: null, parent_id: fallbackFolder ? fallbackFolder.id : null }
+              : { deleted_at: null };
+          const updated = supabaseReady
+            ? await updateRemotePage(item.id, patch)
+            : { ...item, ...patch, updated_at: now };
+          await upsertCachedPage(updated);
+          updatedMap.set(updated.id, updated);
+        }
+        setPages((prev) => {
+          const next = prev.map((item) => updatedMap.get(item.id) ?? item);
+          saveOfflinePagesSnapshot(next);
+          return next;
+        });
+        const childCount = Math.max(0, targets.length - 1);
+        setSyncMessage(
+          childCount > 0
+            ? `Folder "${target.title}" beserta ${childCount} item di dalamnya dipulihkan dari Sampah.`
+            : `"${target.title}" dipulihkan dari Sampah.`
+        );
+        return;
+      }
+
+      // Case 2: Restoring a single File Material -> verify parent folder is active; otherwise reparent safely.
+      const patch = parentIsActive
+        ? { deleted_at: null }
+        : { deleted_at: null, parent_id: fallbackFolder ? fallbackFolder.id : null };
+
+      const updated = supabaseReady
+        ? await updateRemotePage(target.id, patch)
+        : { ...target, ...patch, updated_at: now };
+      await upsertCachedPage(updated);
+      setPages((prev) => {
+        const next = prev.map((item) => (item.id === updated.id ? updated : item));
+        saveOfflinePagesSnapshot(next);
+        return next;
+      });
+      setSyncMessage(
+        parentIsActive
+          ? `"${target.title}" dipulihkan dari Sampah.`
+          : fallbackFolder
+            ? `"${target.title}" dipulihkan ke folder "${fallbackFolder.title}".`
+            : `"${target.title}" dipulihkan dari Sampah.`
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Gagal memulihkan halaman."
+      );
+    }
+  }
+
+  async function handleDeletePermanent(page: WorkspacePage) {
+    if (auth.role !== "admin") return;
+    setErrorMessage(null);
+    const allPages = pagesRef.current;
+    const allById = new Map(allPages.map((p) => [p.id, p]));
+    const idsToDelete = collectSubtreeIds(allPages, [page.id]);
+    // Delete deepest descendants first, then parent folder, to leave zero orphaned rows.
+    const orderedTargets = allPages
+      .filter((item) => idsToDelete.has(item.id))
+      .sort((a, b) => getPageDepth(b, allById) - getPageDepth(a, allById));
+
+    try {
+      for (const item of orderedTargets) {
+        if (supabaseReady) {
+          try {
+            await deleteRemotePagePermanently(item.id);
+          } catch {
+            // Row may already be deleted via DB ON DELETE CASCADE.
+          }
+        }
+        await removeCachedPage(item.id);
+      }
+      setPages((prev) => {
+        const next = prev.filter((item) => !idsToDelete.has(item.id));
+        saveOfflinePagesSnapshot(next);
+        return next;
+      });
+      if (activePageId && idsToDelete.has(activePageId)) {
+        navigateToHome();
+      }
+      if (sidePeekPage && idsToDelete.has(sidePeekPage.id)) {
+        setSidePeekPage(null);
+      }
+      const childCount = Math.max(0, orderedTargets.length - 1);
+      setSyncMessage(
+        childCount > 0
+          ? `"${page.title}" beserta ${childCount} file materi dihapus permanen.`
+          : `"${page.title}" dihapus permanen.`
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Gagal menghapus halaman."
+      );
+    }
+  }
+
+  async function handleCopyLink(page: WorkspacePage) {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("page", page.slug);
+    try {
+      await navigator.clipboard?.writeText(url.toString());
+      setSyncMessage(`Tautan untuk "${page.title}" disalin.`);
+    } catch {
+      setErrorMessage("Browser menolak akses papan klip untuk menyalin tautan.");
+    }
+  }
+
+  useEffect(() => {
+    const timers = saveTimersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  // Warn before closing tab while edits are still syncing to the database.
+  useEffect(() => {
+    if (saveState !== "saving") return;
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [saveState]);
+
+  const pushPagePatchToCloud = useCallback(
+    (
+      pageId: string,
+      patch: Partial<
+        Pick<WorkspacePage, "title" | "content_md" | "blocks" | "cover_url">
+      >
+    ): Promise<void> => {
+      if (!isSupabaseConfigured()) {
+        if (saveTimersRef.current.size === 0 && pendingCloudSavesRef.current === 0) {
+          setSaveState("saved");
+        }
+        return Promise.resolve();
+      }
+      pendingCloudSavesRef.current += 1;
+      const promise = updateRemotePage(pageId, patch)
+        .then((updated) => {
+          void upsertCachedPage(updated);
+        })
+        .catch((error) => {
+          setSaveState("idle");
+          setErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "Gagal menyinkronkan ke Cloud."
+          );
+        })
+        .finally(() => {
+          pendingCloudSavesRef.current = Math.max(0, pendingCloudSavesRef.current - 1);
+          inFlightCloudSavesRef.current.delete(promise);
+          if (saveTimersRef.current.size === 0 && pendingCloudSavesRef.current === 0) {
+            setSaveState((prev) => (prev === "saving" ? "saved" : prev));
+          }
+        });
+      inFlightCloudSavesRef.current.add(promise);
+      return promise;
+    },
+    []
+  );
+
+  const flushPendingCloudSync = useCallback(async () => {
+    const queued = Array.from(pendingPatchesRef.current.entries());
+    pendingPatchesRef.current.clear();
+    for (const [pageId] of queued) {
+      const timerId = saveTimersRef.current.get(pageId);
+      if (timerId) {
+        window.clearTimeout(timerId);
+        saveTimersRef.current.delete(pageId);
+      }
+    }
+    const newlyStarted = queued.map(([pageId, patch]) =>
+      pushPagePatchToCloud(pageId, patch)
+    );
+    await Promise.all([
+      ...newlyStarted,
+      ...Array.from(inFlightCloudSavesRef.current),
+    ]);
+  }, [pushPagePatchToCloud]);
+
+  const scheduleCloudSync = useCallback(
+    (
+      pageId: string,
+      patch: Partial<
+        Pick<WorkspacePage, "title" | "content_md" | "blocks" | "cover_url">
+      >
+    ) => {
+      setSaveState("saving");
+      const mergedPatch = {
+        ...(pendingPatchesRef.current.get(pageId) ?? {}),
+        ...patch,
+      };
+      pendingPatchesRef.current.set(pageId, mergedPatch);
+
+      const existingTimer = saveTimersRef.current.get(pageId);
+      if (existingTimer) {
+        window.clearTimeout(existingTimer);
+      }
+
+      const timerId = window.setTimeout(() => {
+        saveTimersRef.current.delete(pageId);
+        const latestPatch = pendingPatchesRef.current.get(pageId);
+        pendingPatchesRef.current.delete(pageId);
+        if (!latestPatch) return;
+        void pushPagePatchToCloud(pageId, latestPatch);
+      }, 450);
+      saveTimersRef.current.set(pageId, timerId);
+    },
+    [pushPagePatchToCloud]
+  );
+
+  const handleSaveEditorContent = useCallback(
+    (pageId: string, json: TiptapDocument, plainText: string) => {
+      const now = new Date().toISOString();
+      let mergedDoc: TiptapDocument = json;
+      setPages((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== pageId) return item;
+          const existingMeta = !Array.isArray(item.blocks)
+            ? item.blocks?.meta
+            : undefined;
+          mergedDoc = existingMeta ? { ...json, meta: existingMeta } : json;
+          const nextPage: WorkspacePage = {
+            ...item,
+            blocks: mergedDoc,
+            content_md: plainText,
+            updated_at: now,
+          };
+          void upsertCachedPage(nextPage);
+          return nextPage;
+        });
+        saveOfflinePagesSnapshot(next);
+        return next;
+      });
+      scheduleCloudSync(pageId, { blocks: mergedDoc, content_md: plainText });
+    },
+    [scheduleCloudSync]
+  );
+
+  const handleTitleChange = useCallback(
+    (page: WorkspacePage, nextTitle: string) => {
+      const now = new Date().toISOString();
+      const updated: WorkspacePage = {
+        ...page,
+        title: nextTitle,
+        updated_at: now,
+      };
+      setPages((prev) =>
+        prev.map((item) => (item.id === page.id ? updated : item))
+      );
+      void upsertCachedPage(updated);
+      scheduleCloudSync(page.id, { title: nextTitle });
+    },
+    [scheduleCloudSync]
+  );
+
+  async function handleResetLocalMarks() {
+    await resetAllDeviceMarks();
+    setPageMarks({});
+    setSyncMessage("Penanda baca, pin, dan preferensi lokal perangkat ini direset.");
+  }
+
+  function handleQuickBackupJson() {
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const json = buildJsonBackup(pagesRef.current);
+    downloadTextFile(
+      `shanz-workspace-backup-${dateStamp}.json`,
+      json,
+      "application/json"
+    );
+    setSyncMessage(
+      `Cadangan seluruh workspace (${pagesRef.current.length} halaman) berhasil diunduh.`
+    );
+  }
+
+  const canvasFontClass =
+    activeMark?.font_family === "serif"
+      ? "font-editorial"
+      : activeMark?.font_family === "mono"
+        ? "font-code"
+        : "";
+  const canvasWidthClass = activePage
+    ? activeMark?.full_width
+      ? "md:max-w-3xl lg:max-w-4xl xl:max-w-5xl"
+      : "md:max-w-2xl lg:max-w-3xl"
+    : "md:max-w-2xl lg:max-w-4xl xl:max-w-5xl";
+  const canvasTextSizeClass = activeMark?.small_text ? "text-sm" : "text-base";
+
+  const canGoForward = navHistory.index < navHistory.stack.length - 1;
+
+  const handleHistoryBack = useCallback(() => {
+    if (navHistory.index > 0) {
+      const nextIndex = navHistory.index - 1;
+      const targetId = navHistory.stack[nextIndex] ?? null;
+      setNavHistory((prev) => ({ ...prev, index: nextIndex }));
+      navigateToTarget(targetId, undefined, "skip");
+      return;
+    }
+    if (activePage) {
+      navigateToTarget(activePage.parent_id ?? null, undefined, "push");
+    }
+  }, [navHistory, activePage, navigateToTarget]);
+
+  const handleHistoryForward = useCallback(() => {
+    if (navHistory.index < navHistory.stack.length - 1) {
+      const nextIndex = navHistory.index + 1;
+      const targetId = navHistory.stack[nextIndex] ?? null;
+      setNavHistory((prev) => ({ ...prev, index: nextIndex }));
+      navigateToTarget(targetId, undefined, "skip");
+    }
+  }, [navHistory, navigateToTarget]);
+
+  const activePageHeadings: TocHeading[] = useMemo(() => {
+    if (!activePage || activePageIsFolder) return [];
+    const blocks = parseBlocksFromPage(activePage);
+    const out: TocHeading[] = [];
+    let idx = 0;
+    for (const block of blocks) {
+      if (
+        block.type === "heading1" ||
+        block.type === "heading2" ||
+        block.type === "heading3"
+      ) {
+        const level: 1 | 2 | 3 =
+          block.type === "heading2" ? 2 : block.type === "heading3" ? 3 : 1;
+        out.push({ index: idx, level, text: (block.text ?? "").trim() });
+        idx += 1;
+      }
+    }
+    return out;
+  }, [activePage, activePageIsFolder]);
+
+  const handleJumpToHeading = useCallback((headingIndex: number) => {
+    const els = document.querySelectorAll("[data-heading-block]");
+    els[headingIndex]?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const activeFolderMaterials = useMemo(() => {
+    if (!activePage || !activePageIsFolder) return [];
+    return contentPages
+      .filter((item) => item.parent_id === activePage.id)
+      .sort(
+        (a, b) =>
+          a.position - b.position ||
+          a.created_at.localeCompare(b.created_at)
+      );
+  }, [activePage, activePageIsFolder, contentPages]);
+
+  const siblingNav = useMemo(() => {
+    if (!activePage || activePageIsFolder) {
+      return { prev: null, next: null };
+    }
+    const siblings = contentPages
+      .filter(
+        (item) => item.parent_id === activePage.parent_id && !isFolderPage(item)
+      )
+      .sort(
+        (a, b) =>
+          a.position - b.position ||
+          a.created_at.localeCompare(b.created_at)
+      );
+    const idx = siblings.findIndex((item) => item.id === activePage.id);
+    if (idx === -1) return { prev: null, next: null };
+    return {
+      prev: idx > 0 ? siblings[idx - 1] ?? null : null,
+      next: idx < siblings.length - 1 ? siblings[idx + 1] ?? null : null,
+    };
+  }, [activePage, activePageIsFolder, contentPages]);
+
+  async function handleReorderMaterial(
+    groupItems: WorkspacePage[],
+    index: number,
+    direction: "up" | "down"
+  ) {
+    if (auth.role !== "admin") return;
+    const targetIdx = direction === "up" ? index - 1 : index + 1;
+    const current = groupItems[index];
+    const neighbor = groupItems[targetIdx];
+    if (!current || !neighbor) return;
+
+    const currentPos = current.position === neighbor.position ? index : current.position;
+    const neighborPos = current.position === neighbor.position ? targetIdx : neighbor.position;
+
+    await Promise.all([
+      persistAdminPatch(current, { position: neighborPos }, "Urutan materi diperbarui."),
+      persistAdminPatch(neighbor, { position: currentPos }, "Urutan materi diperbarui."),
+    ]);
+  }
+
+  return (
+    <div className="flex min-h-dvh w-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <a
+        href="#konten-utama"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-[6px] focus:bg-[var(--accent)] focus:px-4 focus:py-2 focus:text-sm focus:text-[var(--accent-contrast)]"
+      >
+        Lompat ke konten utama
+      </a>
+
+      {focusMode ? (
+        <div className="fixed right-4 top-4 z-30">
+          <button
+            type="button"
+            onClick={() => setFocusMode(false)}
+            className="flex min-h-[40px] items-center gap-2 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)] shadow-md hover:bg-[var(--bg-hover)]"
+          >
+            <Minimize2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            <span>Keluar Mode Fokus</span>
+          </button>
+        </div>
+      ) : (
+        <header className="sticky top-0 z-40 flex items-center justify-between gap-1.5 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-canvas)]/90 px-2.5 py-2 backdrop-blur-md sm:px-4 md:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+            {activePage ? (
+              <>
+                {/* Mobile (< md): compact history controls */}
+                <nav
+                  aria-label="Navigasi riwayat halaman"
+                  className="flex items-center gap-1 md:hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={handleHistoryBack}
+                    aria-label="Kembali ke halaman sebelumnya"
+                    title="Kembali"
+                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <ChevronLeft className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoForward}
+                    onClick={handleHistoryForward}
+                    aria-label="Maju ke halaman berikutnya"
+                    title="Maju"
+                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                  >
+                    <ChevronRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={navigateToHome}
+                    aria-label="Kembali ke Beranda"
+                    title="Beranda"
+                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <Home className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </nav>
+
+                {/* Desktop (>= md): full hierarchical clickable breadcrumb */}
+                <nav
+                  aria-label="Navigasi hierarki halaman"
+                  className="hidden min-w-0 items-center gap-1 text-sm md:flex"
+                >
+                  <button
+                    type="button"
+                    onClick={navigateToHome}
+                    aria-label="Beranda SHANZ"
+                    className="flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 font-editorial text-sm font-semibold tracking-wider text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    <BookOpen className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>SHANZ</span>
+                  </button>
+
+                  {activeAncestors.map((ancestor) => (
+                    <span
+                      key={ancestor.id}
+                      className="inline-flex min-w-0 items-center gap-1"
+                    >
+                      <span aria-hidden="true" className="shrink-0 text-[var(--text-secondary)]/55">
+                        /
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigateToPage(ancestor.id)}
+                        title={ancestor.title}
+                        className="flex min-h-[34px] max-w-[180px] items-center gap-1.5 rounded-[6px] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        <PageIcon
+                          icon={ancestor.icon}
+                          fallback="folder"
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
+                        <span className="truncate">{ancestor.title}</span>
+                      </button>
+                    </span>
+                  ))}
+
+                  <span aria-hidden="true" className="shrink-0 text-[var(--text-secondary)]/55">
+                    /
+                  </span>
+                  <span
+                    aria-current="page"
+                    title={activePage.title}
+                    className="flex min-h-[34px] min-w-0 max-w-[240px] items-center gap-1.5 px-2 text-xs font-medium text-[var(--text-primary)]"
+                  >
+                    <PageIcon
+                      icon={activePage.icon}
+                      fallback={activePageIsFolder ? "folder" : "file"}
+                      className="h-3.5 w-3.5 shrink-0"
+                    />
+                    <span className="truncate">{activePage.title}</span>
+                  </span>
+                </nav>
+              </>
+            ) : (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={navigateToHome}
+                  aria-label="Beranda SHANZ"
+                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 font-editorial text-sm font-semibold tracking-wider text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <BookOpen className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span>SHANZ</span>
+                </button>
+                {canGoForward && (
+                  <button
+                    type="button"
+                    onClick={handleHistoryForward}
+                    aria-label="Maju ke halaman sebelumnya dibuka"
+                    title="Maju"
+                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:hidden"
+                  >
+                    <ChevronRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+            {isOffline && (
+              <span
+                role="status"
+                aria-live="polite"
+                title="Koneksi terputus. Menampilkan cache baca offline."
+                className="inline-flex items-center gap-1 rounded-full border border-[#F2994A]/45 bg-[#F2994A]/14 px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] sm:mr-1 sm:px-2.5"
+              >
+                <WifiOff className="h-3 w-3 shrink-0 text-[#F2994A]" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden sm:inline">Mode Offline</span>
+              </span>
+            )}
+
+            {auth.role === "admin" && activePage && saveState !== "idle" && (
+              <span
+                role="status"
+                aria-live="polite"
+                title={
+                  saveState === "saving"
+                    ? "Sedang menyimpan perubahan ke database..."
+                    : "Seluruh perubahan telah tersimpan"
+                }
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] sm:mr-1 sm:px-2.5"
+              >
+                {saveState === "saving" ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
+                    <span className="hidden md:inline">Menyimpan...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="h-3 w-3 text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
+                    <span className="hidden md:inline">Tersimpan</span>
+                  </>
+                )}
+              </span>
+            )}
+
+            {auth.role === "admin" && activePage && (
+              <button
+                type="button"
+                onClick={() =>
+                  void persistAdminPatch(
+                    activePage,
+                    { is_published: !activePage.is_published },
+                    activePage.is_published
+                      ? `"${activePage.title}" diubah ke Pribadi (Lokal).`
+                      : `"${activePage.title}" dipublikasikan ke Publik.`
+                  )
+                }
+                aria-pressed={activePage.is_published}
+                aria-label={
+                  activePage.is_published
+                    ? "Status Publik. Klik untuk ubah ke Pribadi."
+                    : "Status Pribadi. Klik untuk publikasikan."
+                }
+                title={
+                  activePage.is_published
+                    ? "Tampil untuk pengunjung dan tersinkronisasi ke Supabase. Klik untuk ubah ke Pribadi."
+                    : "Draf pribadi hanya untuk Admin. Klik untuk publikasikan."
+                }
+                className={`inline-flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-full border px-2 text-xs font-medium transition-colors sm:mr-1 sm:min-h-[32px] sm:min-w-0 sm:px-3 ${
+                  activePage.is_published
+                    ? "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent)] hover:bg-[var(--accent)]/20"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {activePage.is_published ? (
+                  <>
+                    <Globe className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="hidden sm:inline">Publik</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="hidden sm:inline">Pribadi (Lokal)</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              aria-label="Cari cepat (Ctrl+K)"
+              title="Cari cepat (Ctrl+K)"
+              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Search className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setToolsModalOpen(true)}
+              aria-label="Buka Tools Jaringan"
+              title="Tools Jaringan (Subnetting, Biner/Hexa, Bandwidth)"
+              className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:px-2.5"
+            >
+              <Wrench className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden sm:inline">Tools</span>
+            </button>
+
+            {auth.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => setTrashModalOpen(true)}
+                aria-label={`Buka Kotak Sampah (${trashedPages.length})`}
+                title={`Kotak Sampah (${trashedPages.length})`}
+                className="relative flex min-h-[36px] min-w-[36px] items-center justify-center gap-1 rounded-[6px] px-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                {trashedPages.length > 0 && (
+                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--accent)]">
+                    {trashedPages.length}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {activePage && activeMark && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateMark(activePage.id, {
+                      is_pinned: !activeMark.is_pinned,
+                    })
+                  }
+                  aria-pressed={activeMark.is_pinned}
+                  aria-label={activeMark.is_pinned ? "Lepas sematan" : "Sematkan"}
+                  title="Sematkan di perangkat ini"
+                  className={`hidden min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-2 text-xs transition-colors md:flex ${
+                    activeMark.is_pinned
+                      ? "bg-[var(--bg-active)] font-medium text-[var(--accent)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Pin className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="hidden lg:inline">
+                    {activeMark.is_pinned ? "Disematkan" : "Sematkan"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateMark(activePage.id, {
+                      read_status: NEXT_READ_STATUS[activeMark.read_status],
+                    })
+                  }
+                  aria-label={READ_STATUS_LABEL[activeMark.read_status]}
+                  title="Ubah status baca lokal di perangkat ini"
+                  className={`hidden min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-2 text-xs transition-colors md:flex ${
+                    activeMark.read_status !== "none"
+                      ? "bg-[var(--bg-active)] font-medium text-[var(--accent)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <CheckCircle2
+                    className="h-3.5 w-3.5"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden lg:inline">
+                    {READ_STATUS_LABEL[activeMark.read_status]}
+                  </span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void syncFromSupabase(auth.role === "admin")}
+              disabled={syncing}
+              title="Sinkronkan ulang catatan dari Supabase"
+              aria-label="Sinkronkan catatan"
+              className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60 sm:px-2.5"
+            >
+              <RefreshCw
+                className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${syncing ? "animate-spin" : ""}`}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span className="hidden xl:inline">
+                {syncing ? "Sync..." : "Sync"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggleTheme()}
+              aria-label={
+                theme === "light"
+                  ? "Aktifkan mode gelap"
+                  : "Aktifkan mode terang"
+              }
+              title={theme === "light" ? "Mode Gelap" : "Mode Terang"}
+              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              {theme === "light" ? (
+                <Moon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Sun className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+
+            <PageDisplayMenu
+              role={auth.role}
+              hasActivePage={Boolean(activePage && activeMark)}
+              fontFamily={activeMark?.font_family ?? "sans"}
+              fullWidth={activeMark?.full_width ?? false}
+              smallText={activeMark?.small_text ?? false}
+              focusMode={focusMode}
+              isPinned={activeMark?.is_pinned}
+              isLocked={isPageLocked}
+              readStatusLabel={
+                activeMark ? READ_STATUS_LABEL[activeMark.read_status] : undefined
+              }
+              trashCount={trashedPages.length}
+              onChangeFont={(font: PageFont) => {
+                if (!activePage) return;
+                void updateMark(activePage.id, { font_family: font });
+              }}
+              onToggleFullWidth={() => {
+                if (!activePage || !activeMark) return;
+                void updateMark(activePage.id, {
+                  full_width: !activeMark.full_width,
+                });
+              }}
+              onToggleSmallText={() => {
+                if (!activePage || !activeMark) return;
+                void updateMark(activePage.id, {
+                  small_text: !activeMark.small_text,
+                });
+              }}
+              onToggleFocusMode={() => setFocusMode((prev) => !prev)}
+              onTogglePin={
+                activePage && activeMark
+                  ? () =>
+                      void updateMark(activePage.id, {
+                        is_pinned: !activeMark.is_pinned,
+                      })
+                  : undefined
+              }
+              onToggleLock={
+                activePage && activeMark
+                  ? () => {
+                      const nextLocked = !Boolean(activeMark.is_locked);
+                      void updateMark(activePage.id, { is_locked: nextLocked });
+                      setSyncMessage(
+                        nextLocked
+                          ? "Halaman dikunci ke Mode Baca."
+                          : "Kunci halaman dibuka. Mode edit aktif."
+                      );
+                    }
+                  : undefined
+              }
+              onCycleReadStatus={
+                activePage && activeMark
+                  ? () =>
+                      void updateMark(activePage.id, {
+                        read_status: NEXT_READ_STATUS[activeMark.read_status],
+                      })
+                  : undefined
+              }
+              onCopyLink={
+                activePage ? () => void handleCopyLink(activePage) : undefined
+              }
+              onExportMarkdown={
+                activePage
+                  ? () => {
+                      const md = blocksToMarkdown(
+                        activePage.title,
+                        parseBlocksFromPage(activePage)
+                      );
+                      downloadTextFile(`${activePage.slug}.md`, md, "text/markdown");
+                      setSyncMessage(`"${activePage.title}" diekspor ke Markdown.`);
+                    }
+                  : undefined
+              }
+              onPrintPage={activePage ? () => window.print() : undefined}
+              onEditTitleAndIcon={
+                activePage
+                  ? () => setMaterialModal({ mode: "edit", page: activePage })
+                  : undefined
+              }
+              onInsertAllBlocksShowcase={
+                activePage && !activePageIsFolder && !isPageLocked
+                  ? () =>
+                      window.dispatchEvent(
+                        new CustomEvent("shanz:insert-showcase-blocks")
+                      )
+                  : undefined
+              }
+              onClearAllBlocks={
+                activePage && !activePageIsFolder && !isPageLocked
+                  ? () =>
+                      window.dispatchEvent(
+                        new CustomEvent("shanz:clear-editor-blocks")
+                      )
+                  : undefined
+              }
+              onDuplicatePage={
+                activePage
+                  ? () => void handleDuplicatePage(activePage)
+                  : undefined
+              }
+              onMoveToTrash={
+                activePage ? () => void handleMoveToTrash(activePage) : undefined
+              }
+              onQuickBackupJson={handleQuickBackupJson}
+              onOpenBackup={() => setBackupModalOpen(true)}
+              onOpenTrash={() => setTrashModalOpen(true)}
+              onResetLocalMarks={() => void handleResetLocalMarks()}
+            />
+
+            {auth.role === "admin" ? (
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                aria-label="Keluar dari Mode Admin"
+                title="Keluar"
+                className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:px-2.5"
+              >
+                <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden sm:inline">Keluar</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLoginModalOpen(true)}
+                aria-label="Masuk Mode Admin"
+                title="Masuk Admin"
+                className="flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-2 text-xs font-medium text-[var(--accent-contrast)] transition-colors hover:bg-[var(--accent-hover)] sm:px-3"
+              >
+                <Lock className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden sm:inline">Masuk</span>
+              </button>
+            )}
+          </div>
+        </header>
+      )}
+
+      <main
+        id="konten-utama"
+        className={`mx-auto w-full flex-1 px-4 sm:px-6 md:px-8 lg:px-10 ${
+          activePage ? "py-6 sm:py-8 md:py-10 lg:py-12" : "pb-12 pt-0"
+        } ${canvasWidthClass}`}
+      >
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mb-6 flex items-start gap-2.5 rounded-[8px] border border-[var(--danger)] bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]"
+          >
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <div>
+              <p className="font-medium">Terjadi kendala</p>
+              <p className="mt-1">{errorMessage}</p>
+            </div>
+          </div>
+        )}
+
+        {activePage && activeMark ? (
+          <article className={canvasFontClass}>
+            <div className="flex flex-col gap-3">
+              {effectiveRole === "admin" ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    activePage.parent_id !== null
+                      ? setMaterialModal({ mode: "edit", page: activePage })
+                      : setIconPickerPage(activePage)
+                  }
+                  aria-label={
+                    activePageIsFolder
+                      ? "Ubah ikon folder"
+                      : "Ubah nama dan ikon file materi"
+                  }
+                  title={
+                    activePageIsFolder
+                      ? "Klik untuk ganti ikon & warna folder"
+                      : "Klik untuk ubah nama, ikon & warna file materi"
+                  }
+                  className="flex h-12 w-12 items-center justify-center rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 text-[var(--accent)] transition-colors hover:border-[var(--accent)]/50 hover:bg-[var(--bg-hover)]"
+                >
+                  <PageIcon
+                    icon={activePage.icon}
+                    fallback={activePageIsFolder ? "folder" : "file"}
+                    className="h-6 w-6"
+                  />
+                </button>
+              ) : (
+                <span className="flex h-12 w-12 items-center justify-center rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 text-[var(--accent)]">
+                  <PageIcon
+                    icon={activePage.icon}
+                    fallback={activePageIsFolder ? "folder" : "file"}
+                    className="h-6 w-6"
+                  />
+                </span>
+              )}
+
+              {effectiveRole === "admin" ? (
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  value={activePage.title}
+                  onChange={(event) =>
+                    handleTitleChange(activePage, event.target.value)
+                  }
+                  aria-label="Judul halaman"
+                  placeholder="Judul tanpa nama"
+                  className="font-editorial w-full bg-transparent text-2xl font-semibold leading-tight text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none sm:text-3xl md:text-4xl"
+                />
+              ) : (
+                <h1 className="font-editorial text-2xl font-semibold leading-tight text-[var(--text-primary)] sm:text-3xl md:text-4xl">
+                  {activePage.title}
+                </h1>
+              )}
+            </div>
+
+            <PageProperties
+              updatedAt={activePage.updated_at}
+              extra={
+                activePageHeadings.length > 0 ? (
+                  <MobileTocButton
+                    headings={activePageHeadings}
+                    onJumpToHeading={handleJumpToHeading}
+                  />
+                ) : undefined
+              }
+              action={
+                auth.role === "admin" && isPageLocked ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void updateMark(activePage.id, { is_locked: false });
+                      setSyncMessage("Kunci halaman dibuka. Mode edit aktif.");
+                    }}
+                    title="Halaman sedang dikunci (Mode Baca). Klik untuk membuka kunci."
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2.5 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/20"
+                  >
+                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Terkunci</span>
+                  </button>
+                ) : effectiveRole === "admin" ? (
+                  activePageIsFolder ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMaterialModal({
+                            mode: "create",
+                            kind: "folder",
+                            parentId: activePage.id,
+                            isPublished: activePage.is_published,
+                          })
+                        }
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                      >
+                        <FolderPlus
+                          className="h-3.5 w-3.5 text-[var(--accent)]"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>New Folder</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMaterialModal({
+                            mode: "create",
+                            kind: "file",
+                            parentId: activePage.id,
+                            isPublished: activePage.is_published,
+                          })
+                        }
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                      >
+                        <Plus
+                          className="h-3.5 w-3.5 text-[var(--accent)]"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>New File</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSectionModal({ mode: "create" })}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                      >
+                        <ListPlus
+                          className="h-3.5 w-3.5 text-[var(--accent)]"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>New Section</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div ref={addBlockMenuRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setAddBlockMenuOpen((prev) => !prev)}
+                        aria-haspopup="menu"
+                        aria-expanded={addBlockMenuOpen}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                      >
+                        <Plus
+                          className="h-3.5 w-3.5 text-[var(--accent)]"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>Tambah Blok</span>
+                      </button>
+
+                      {addBlockMenuOpen && (
+                        <div
+                          role="menu"
+                          aria-label="Pilih blok baru"
+                          className="absolute right-0 top-full z-40 mt-1.5 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 shadow-lg"
+                        >
+                          <div className="max-h-80 space-y-2.5 overflow-y-auto">
+                            {BLOCK_MENU_GROUPS.map((group) => (
+                              <div key={group.category}>
+                                <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                                  {group.category}
+                                </p>
+                                <ul className="space-y-0.5">
+                                  {group.items.map((item) => {
+                                    const Icon = item.Icon;
+                                    return (
+                                      <li key={item.id}>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setAddBlockMenuOpen(false);
+                                            window.dispatchEvent(
+                                              new CustomEvent("shanz:add-editor-block", {
+                                                detail: { blockType: item.id },
+                                              })
+                                            );
+                                          }}
+                                          className="flex min-h-[36px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                                        >
+                                          <Icon
+                                            className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                                            strokeWidth={1.75}
+                                            aria-hidden="true"
+                                          />
+                                          <span className="min-w-0 flex-1">
+                                            <span className="block font-medium">
+                                              {item.label}
+                                            </span>
+                                            <span className="block truncate text-[11px] text-[var(--text-secondary)]">
+                                              {item.description}
+                                            </span>
+                                          </span>
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                ) : undefined
+              }
+            />
+
+            {activePageIsFolder ? (
+              <FolderMaterialsList
+                materials={activeFolderMaterials}
+                sections={activeFolderSections}
+                role={effectiveRole}
+                pageMarks={pageMarks}
+                onSelectPage={(id) => navigateToPage(id)}
+                onEditMaterial={(mat) =>
+                  setMaterialModal({ mode: "edit", page: mat })
+                }
+                onMoveMaterial={(groupItems, idx, dir) =>
+                  void handleReorderMaterial(groupItems, idx, dir)
+                }
+                onDeleteMaterial={(mat) => void handleMoveToTrash(mat)}
+                onRenameSection={(sec) =>
+                  setSectionModal({ mode: "edit", section: sec })
+                }
+                onMoveSection={(idx, dir) =>
+                  void handleMoveFolderSection(idx, dir)
+                }
+                onDeleteSection={(sec) => void handleDeleteFolderSection(sec)}
+              />
+            ) : (
+              <>
+                <div className="mt-6">
+                  <BlockEditor
+                    key={activePage.id}
+                    page={activePage}
+                    allPages={contentPages}
+                    role={effectiveRole}
+                    fontClass={canvasFontClass}
+                    textSizeClass={canvasTextSizeClass}
+                    localHighlights={activeMark.local_highlights ?? []}
+                    onSaveContent={handleSaveEditorContent}
+                    onSaveHighlight={async (text) => {
+                      const next = [
+                        {
+                          id: crypto.randomUUID(),
+                          text,
+                          created_at: new Date().toISOString(),
+                        },
+                        ...(activeMark.local_highlights ?? []),
+                      ];
+                      await updateMark(activePage.id, { local_highlights: next });
+                    }}
+                    onDeleteHighlight={async (id) => {
+                      const next = (activeMark.local_highlights ?? []).filter(
+                        (item) => item.id !== id
+                      );
+                      await updateMark(activePage.id, { local_highlights: next });
+                    }}
+                    onSelectPageById={(id) => navigateToPage(id)}
+                    onRequestCreateSubpage={() =>
+                      handleCreateMaterial(
+                        activePage.parent_id ?? activePage.id,
+                        activePage.is_published
+                      )
+                    }
+                    onNotify={(msg) => setSyncMessage(msg)}
+                  />
+                </div>
+
+                <SiblingPageNav
+                  prevPage={siblingNav.prev}
+                  nextPage={siblingNav.next}
+                  onSelectPage={(id) => navigateToPage(id)}
+                />
+              </>
+            )}
+          </article>
+        ) : (
+          <HomeDirectoryView
+            role={isOffline ? "guest" : auth.role}
+            activeTab={homeTab}
+            loading={status === "loading"}
+            folders={rootFolders}
+            sections={sectionPages}
+            pageMarks={pageMarks}
+            onChangeTab={setHomeTab}
+            onSelectPage={(id) => navigateToPage(id)}
+            onSidePeek={(folder) => setSidePeekPage(folder)}
+            onCreateFolder={(title, isPublished, sectionId) =>
+              void handleCreateFolderInline(title, isPublished, sectionId)
+            }
+            onCreateFilter={(title, isPublic, currentCategories) =>
+              void handleCreateFilter(title, isPublic, currentCategories)
+            }
+            onToggleFilterVisibility={(sec, currentCategories) =>
+              void handleToggleFilterVisibility(sec, currentCategories)
+            }
+            onDeleteFilter={(sec, remaining) =>
+              void handleDeleteFilter(sec, remaining)
+            }
+            onMoveFolderToSection={(folder, targetSectionId, currentCategories) =>
+              void handleMoveFolderToSection(folder, targetSectionId, currentCategories)
+            }
+            onReorderFolder={(group, idx, dir) =>
+              void handleReorderFolder(group, idx, dir)
+            }
+            onOpenIconPicker={(folder) => setIconPickerPage(folder)}
+            onTogglePublish={(folder) =>
+              void persistAdminPatch(
+                folder,
+                { is_published: !folder.is_published },
+                folder.is_published
+                  ? `"${folder.title}" diubah ke Pribadi (Lokal).`
+                  : `"${folder.title}" dipublikasikan ke Publik.`
+              )
+            }
+            onMoveToTrash={(folder) => void handleMoveToTrash(folder)}
+          />
+        )}
+      </main>
+
+      <SidePeekDrawer
+        page={sidePeekPage}
+        childPages={sidePeekChildPages}
+        onOpenFull={(id) => navigateToPage(id)}
+        onClose={() => setSidePeekPage(null)}
+      />
+
+      <TrashModal
+        open={trashModalOpen}
+        trashedPages={trashedPages}
+        onRestore={(page) => void handleRestoreFromTrash(page)}
+        onDeletePermanent={(page) => void handleDeletePermanent(page)}
+        onClose={() => setTrashModalOpen(false)}
+      />
+
+      <AdminLoginModal
+        open={loginModalOpen}
+        onClose={() => setLoginModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
+
+      <CommandPalette
+        open={commandOpen}
+        pages={contentPages}
+        onSelectPage={(id) => navigateToPage(id)}
+        onClose={() => setCommandOpen(false)}
+      />
+
+      <MaterialFormModal
+        open={Boolean(materialModal)}
+        mode={materialModal?.mode ?? "create"}
+        kind={
+          materialModal?.mode === "create"
+            ? materialModal.kind
+            : materialModal?.mode === "edit" && isFolderPage(materialModal.page)
+              ? "folder"
+              : "file"
+        }
+        initialTitle={
+          materialModal?.mode === "edit" ? materialModal.page.title : ""
+        }
+        initialIcon={
+          materialModal?.mode === "edit"
+            ? materialModal.page.icon
+            : materialModal?.mode === "create" && materialModal.kind === "folder"
+              ? "lucide:Folder"
+              : "lucide:FileText"
+        }
+        sections={modalParentSections}
+        initialSectionId={
+          materialModal?.mode === "edit"
+            ? getItemGroupSectionId(materialModal.page) ?? ""
+            : ""
+        }
+        onSubmit={(title, icon, sectionId) => {
+          if (!materialModal) return;
+          if (materialModal.mode === "create") {
+            handleCreateMaterial(
+              materialModal.parentId,
+              materialModal.isPublished,
+              title,
+              icon,
+              materialModal.kind,
+              sectionId
+            );
+          } else {
+            const nextBlocks = mergePageDocMeta(materialModal.page.blocks, {
+              group_section_id: sectionId,
+            });
+            void persistAdminPatch(
+              materialModal.page,
+              { title, icon, blocks: nextBlocks },
+              `"${title}" diperbarui.`
+            );
+          }
+        }}
+        onClose={() => setMaterialModal(null)}
+      />
+
+      <FolderSectionModal
+        open={Boolean(sectionModal)}
+        mode={sectionModal?.mode ?? "create"}
+        initialTitle={
+          sectionModal?.mode === "edit" ? sectionModal.section.title : ""
+        }
+        onSubmit={(title) => {
+          if (!sectionModal) return;
+          if (sectionModal.mode === "create") {
+            void handleCreateFolderSection(title);
+          } else {
+            void handleRenameFolderSection(sectionModal.section, title);
+          }
+        }}
+        onClose={() => setSectionModal(null)}
+      />
+
+      <IconPickerModal
+        open={Boolean(iconPickerPage)}
+        currentIcon={iconPickerPage?.icon ?? null}
+        onSelect={(icon) => {
+          if (!iconPickerPage) return;
+          void persistAdminPatch(
+            iconPickerPage,
+            { icon },
+            `Ikon "${iconPickerPage.title}" diperbarui.`
+          );
+        }}
+        onClose={() => setIconPickerPage(null)}
+      />
+
+      <BackupModal
+        open={backupModalOpen}
+        pages={pages}
+        activePage={activePage}
+        onRestorePages={handleRestoreBackupPages}
+        onClose={() => setBackupModalOpen(false)}
+      />
+
+      <NetworkToolsModal
+        open={toolsModalOpen}
+        onClose={() => setToolsModalOpen(false)}
+      />
+
+      <TopPillToast
+        message={syncMessage}
+        onDismiss={() => setSyncMessage(null)}
+      />
+    </div>
+  );
+}

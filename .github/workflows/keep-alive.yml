@@ -1,0 +1,45 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Run every 4 days at 03:00 UTC to avoid Supabase Free Tier 7-day auto-pause.
+    - cron: "0 3 */4 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send <1KB heartbeat to _system_ping
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ]; then
+            echo "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY secret." >&2
+            exit 1
+          fi
+
+          NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          PAYLOAD="{\"id\":1,\"source\":\"github-actions\",\"last_ping_at\":\"${NOW_ISO}\"}"
+
+          HTTP_CODE=$(curl -sS -o /tmp/ping_response.txt -w "%{http_code}" \
+            -X POST "${SUPABASE_URL%/}/rest/v1/_system_ping?on_conflict=id" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: resolution=merge-duplicates,return=minimal" \
+            -d "${PAYLOAD}")
+
+          if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+            echo "Keep-alive failed with HTTP ${HTTP_CODE}:" >&2
+            cat /tmp/ping_response.txt >&2
+            exit 1
+          fi
+
+          echo "Keep-alive succeeded (HTTP ${HTTP_CODE}, payload ${#PAYLOAD} bytes) at ${NOW_ISO}."

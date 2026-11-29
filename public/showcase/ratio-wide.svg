@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="350" viewBox="0 0 800 350">
+  <rect width="800" height="350" fill="#F2F0EB"/>
+  <rect x="18" y="18" width="764" height="314" rx="14" fill="#FAF9F6" stroke="#D9D5CC" stroke-width="2"/>
+  <line x1="170" y1="150" x2="630" y2="150" stroke="#C96442" stroke-width="3" stroke-dasharray="8 6"/>
+  <rect x="90" y="114" width="140" height="72" rx="10" fill="#C96442" fill-opacity="0.14" stroke="#C96442" stroke-width="2"/>
+  <text x="160" y="155" text-anchor="middle" font-family="ui-monospace, monospace" font-size="15" font-weight="600" fill="#2C2A27">R1-Core</text>
+  <rect x="330" y="114" width="140" height="72" rx="10" fill="#2F80ED" fill-opacity="0.12" stroke="#2F80ED" stroke-width="2"/>
+  <text x="400" y="155" text-anchor="middle" font-family="ui-monospace, monospace" font-size="15" font-weight="600" fill="#2C2A27">SW-VLAN</text>
+  <rect x="570" y="114" width="140" height="72" rx="10" fill="#27AE60" fill-opacity="0.12" stroke="#27AE60" stroke-width="2"/>
+  <text x="640" y="155" text-anchor="middle" font-family="ui-monospace, monospace" font-size="15" font-weight="600" fill="#2C2A27">Server-Lab</text>
+  <text x="400" y="246" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="600" fill="#2C2A27">Topologi Wide Banner</text>
+  <text x="400" y="276" text-anchor="middle" font-family="ui-monospace, monospace" font-size="14" fill="#6B675E">800 x 350 px (Landscape Lebar)</text>
+</svg>
