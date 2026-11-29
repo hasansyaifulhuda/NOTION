@@ -278,6 +278,7 @@
 }
 
 .shanz-prose .tableWrapper {
+  width: 100%;
   max-width: 100%;
   max-height: none;
   overflow-x: auto;
@@ -289,7 +290,6 @@
 .shanz-prose table {
   border-collapse: collapse;
   width: 100%;
-  min-width: 100%;
   margin: 1.25rem 0;
   font-size: 0.875rem;
   table-layout: fixed;
@@ -303,10 +303,12 @@
 .shanz-prose td {
   position: relative;
   border: 1px solid color-mix(in srgb, var(--border-control) 45%, var(--border-subtle));
-  padding: 0.55rem 0.8rem;
+  padding: 0.5rem 0.65rem;
   vertical-align: top;
   text-align: left;
-  min-width: 80px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .column-resize-handle,

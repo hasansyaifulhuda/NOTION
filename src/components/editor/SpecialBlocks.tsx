@@ -32,6 +32,60 @@ import { InlineText } from "@/components/editor/InlineText";
 
 export { CodeBlockView } from "@/components/editor/CodeBlockView";
 
+export function AutoGrowCellTextarea({
+  value,
+  placeholder,
+  ariaLabel,
+  className = "",
+  onFocus,
+  onChange,
+}: {
+  value: string;
+  placeholder?: string;
+  ariaLabel: string;
+  className?: string;
+  onFocus?: () => void;
+  onChange: (value: string) => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const syncHeight = () => {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [value]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      onFocus={onFocus}
+      onChange={(e) => onChange(e.target.value)}
+      className={`block w-full resize-none overflow-hidden bg-transparent whitespace-normal break-words [overflow-wrap:anywhere] leading-snug focus:outline-none ${className}`}
+    />
+  );
+}
+
+function normalizeColumnPercents(weights: number[], colCount: number): number[] {
+  const safe = Array.from({ length: colCount }, (_, i) => {
+    const val = weights[i];
+    return typeof val === "number" && Number.isFinite(val) && val > 0 ? val : 1;
+  });
+  const total = safe.reduce((sum, w) => sum + w, 0);
+  return safe.map((w) => (w / total) * 100);
+}
+
 export function TableBlockView({
   block,
   isAdmin,
@@ -49,17 +103,13 @@ export function TableBlockView({
 }) {
   const rows = block.rows && block.rows.length > 0 ? block.rows : [["", "", ""]];
   const colCount = Math.max(1, rows[0]?.length ?? 1);
-  const colWidths =
-    block.colWidths && block.colWidths.length === colCount
-      ? block.colWidths
-      : Array.from({ length: colCount }, () => 180);
+  const basePercents = normalizeColumnPercents(block.colWidths ?? [], colCount);
 
   const [activeCell, setActiveCell] = useState<{ r: number; c: number } | null>(null);
-  const [liveWidths, setLiveWidths] = useState<number[] | null>(null);
+  const [livePercents, setLivePercents] = useState<number[] | null>(null);
   const [liveHeight, setLiveHeight] = useState<number | null>(null);
-  const scrollWrapperRef = useRef<HTMLDivElement>(null);
-  const widths = liveWidths ?? colWidths;
-  const totalWidth = widths.reduce((sum, w) => sum + w, 0);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const colPercents = livePercents ?? basePercents;
   const persistedHeight =
     typeof block.customHeight === "number" && Number.isFinite(block.customHeight)
       ? Math.max(100, Math.min(1600, Math.round(block.customHeight)))
@@ -80,7 +130,15 @@ export function TableBlockView({
       "",
       ...row.slice(idx),
     ]);
-    const nextWidths = [...colWidths.slice(0, idx), 180, ...colWidths.slice(idx)];
+    const insertedWeight = 100 / colCount;
+    const rawWidths = [
+      ...basePercents.slice(0, idx),
+      insertedWeight,
+      ...basePercents.slice(idx),
+    ];
+    const nextWidths = normalizeColumnPercents(rawWidths, colCount + 1).map(
+      (p) => Math.round(p * 10) / 10
+    );
     onChange({ rows: nextRows, colWidths: nextWidths });
     setActiveCell({ r: activeCell?.r ?? 0, c: idx });
   }
@@ -92,7 +150,10 @@ export function TableBlockView({
     }
     const idx = activeCell?.c ?? colCount - 1;
     const nextRows = rows.map((row) => row.filter((_, ci) => ci !== idx));
-    const nextWidths = colWidths.filter((_, ci) => ci !== idx);
+    const remaining = basePercents.filter((_, ci) => ci !== idx);
+    const nextWidths = normalizeColumnPercents(remaining, colCount - 1).map(
+      (p) => Math.round(p * 10) / 10
+    );
     onChange({ rows: nextRows, colWidths: nextWidths });
     setActiveCell({ r: activeCell?.r ?? 0, c: Math.max(0, idx - 1) });
   }
@@ -116,33 +177,50 @@ export function TableBlockView({
     setActiveCell({ r: Math.max(0, idx - 1), c: activeCell?.c ?? 0 });
   }
 
-  function startColResize(colIndex: number, event: React.MouseEvent) {
-    if (!isAdmin) return;
+  function startColResize(colIndex: number, event: React.PointerEvent) {
+    if (!isAdmin || colIndex >= colCount - 1) return;
     event.preventDefault();
     event.stopPropagation();
-    const startX = event.clientX;
-    const startWidth = widths[colIndex] ?? 180;
-    let latestWidths = [...widths];
 
-    function handleMove(moveEvent: MouseEvent) {
-      const nextW = Math.max(80, Math.round(startWidth + (moveEvent.clientX - startX)));
-      latestWidths = widths.map((w, i) => (i === colIndex ? nextW : w));
-      setLiveWidths(latestWidths);
+    const startX = event.clientX;
+    const tableWidth = tableRef.current?.getBoundingClientRect().width || 640;
+    const startPercents = [...colPercents];
+    const leftStart = startPercents[colIndex] ?? 100 / colCount;
+    const rightStart = startPercents[colIndex + 1] ?? 100 / colCount;
+    const pairTotal = leftStart + rightStart;
+    const minColPct = Math.min(10, pairTotal / 3);
+    let latestPercents = [...startPercents];
+
+    function handleMove(moveEvent: PointerEvent) {
+      const deltaPct = ((moveEvent.clientX - startX) / tableWidth) * 100;
+      const nextLeft = Math.max(
+        minColPct,
+        Math.min(pairTotal - minColPct, leftStart + deltaPct)
+      );
+      const nextRight = pairTotal - nextLeft;
+      latestPercents = startPercents.map((pct, i) => {
+        if (i === colIndex) return Math.round(nextLeft * 10) / 10;
+        if (i === colIndex + 1) return Math.round(nextRight * 10) / 10;
+        return Math.round(pct * 10) / 10;
+      });
+      setLivePercents(latestPercents);
     }
 
     function handleUp() {
-      window.removeEventListener("mousemove", handleMove);
-      window.removeEventListener("mouseup", handleUp);
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
-      setLiveWidths(null);
-      onChange({ colWidths: latestWidths });
+      setLivePercents(null);
+      onChange({ colWidths: latestPercents });
     }
 
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
-    window.addEventListener("mousemove", handleMove);
-    window.addEventListener("mouseup", handleUp);
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
   }
 
   function startVerticalResize(event: React.PointerEvent) {
@@ -152,7 +230,7 @@ export function TableBlockView({
 
     const startY = event.clientY;
     const startHeight =
-      scrollWrapperRef.current?.getBoundingClientRect().height ??
+      tableRef.current?.getBoundingClientRect().height ??
       persistedHeight ??
       160;
     let latestHeight = Math.max(100, Math.min(1600, Math.round(startHeight)));
@@ -260,28 +338,18 @@ export function TableBlockView({
         </div>
       )}
 
-      <div className="group/table relative">
-        <div
-          ref={scrollWrapperRef}
-          style={activeHeight !== null ? { height: `${activeHeight}px` } : undefined}
-          className={`max-w-full overflow-x-auto ${
-            activeHeight !== null
-              ? "overflow-y-auto overscroll-contain"
-              : "overflow-y-visible"
-          }`}
-        >
+      <div className="group/table relative w-full max-w-full">
+        <div className="w-full max-w-full overflow-x-auto overflow-y-visible">
           <table
-            className="border-collapse text-left text-sm"
-            style={{
-              tableLayout: "fixed",
-              width: `${totalWidth}px`,
-              minWidth: "100%",
-              height: activeHeight !== null ? "100%" : undefined,
-            }}
+            ref={tableRef}
+            className={`w-full table-fixed border-collapse text-left text-xs sm:text-sm ${
+              colCount >= 5 ? "max-[479px]:min-w-[460px]" : ""
+            }`}
+            style={activeHeight !== null ? { height: `${activeHeight}px` } : undefined}
           >
             <colgroup>
-              {widths.map((w, i) => (
-                <col key={i} style={{ width: `${w}px` }} />
+              {colPercents.map((pct, i) => (
+                <col key={i} style={{ width: `${pct}%` }} />
               ))}
             </colgroup>
             <tbody>
@@ -294,7 +362,7 @@ export function TableBlockView({
                       <CellTag
                         key={cIdx}
                         onClick={() => isAdmin && setActiveCell({ r: rIdx, c: cIdx })}
-                        className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] px-3 py-2 align-top ${
+                        className={`relative border border-[color-mix(in_srgb,var(--border-control)_45%,var(--border-subtle))] px-2 py-2 align-top whitespace-normal break-words [overflow-wrap:anywhere] sm:px-2.5 ${
                           isHeader ? "bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)]" : ""
                         } ${
                           activeCell?.r === rIdx && activeCell?.c === cIdx
@@ -303,30 +371,31 @@ export function TableBlockView({
                         }`}
                       >
                         {isAdmin ? (
-                          <input
-                            type="text"
+                          <AutoGrowCellTextarea
                             value={cell}
                             onFocus={() => setActiveCell({ r: rIdx, c: cIdx })}
-                            onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
+                            onChange={(val) => updateCell(rIdx, cIdx, val)}
                             placeholder={isHeader ? `Kolom ${cIdx + 1}` : ""}
-                            aria-label={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
-                            className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:outline-none"
+                            ariaLabel={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
+                            className="text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 sm:text-sm"
                           />
                         ) : (
-                          <InlineText
-                            text={cell}
-                            allPages={allPages}
-                            onSelectPageById={onSelectPageById}
-                          />
+                          <div className="whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
+                            <InlineText
+                              text={cell}
+                              allPages={allPages}
+                              onSelectPageById={onSelectPageById}
+                            />
+                          </div>
                         )}
 
-                        {isAdmin && (
+                        {isAdmin && cIdx < colCount - 1 && (
                           <span
                             role="separator"
                             aria-orientation="vertical"
-                            aria-label={`Ubah lebar kolom ${cIdx + 1}`}
-                            onMouseDown={(e) => startColResize(cIdx, e)}
-                            className="column-resize-handle opacity-0 transition-opacity hover:opacity-100"
+                            aria-label={`Ubah proporsi lebar kolom ${cIdx + 1}`}
+                            onPointerDown={(e) => startColResize(cIdx, e)}
+                            className="column-resize-handle touch-none opacity-0 transition-opacity hover:opacity-100"
                           />
                         )}
                       </CellTag>

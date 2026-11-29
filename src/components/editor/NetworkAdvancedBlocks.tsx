@@ -24,6 +24,7 @@ import type {
 } from "@/types/workspace";
 import { HighlightedCodeSurface } from "@/components/editor/CodeBlockView";
 import { InlineText } from "@/components/editor/InlineText";
+import { AutoGrowCellTextarea } from "@/components/editor/SpecialBlocks";
 
 /* ============================================================================
  * 1. Dynamic IP Allocation Table Block (IPv4 / IPv6 / Dual-Stack)
@@ -82,17 +83,20 @@ export function IpTableBlockView({
       ? block.rows
       : [defaultHeaders, Array.from({ length: defaultHeaders.length }, () => "")];
   const colCount = Math.max(1, rows[0]?.length ?? defaultHeaders.length);
-  const colWidths =
-    block.colWidths && block.colWidths.length === colCount
-      ? block.colWidths
-      : Array.from({ length: colCount }, () => 145);
+  const basePercents = (() => {
+    const safe = Array.from({ length: colCount }, (_, i) => {
+      const val = block.colWidths?.[i];
+      return typeof val === "number" && Number.isFinite(val) && val > 0 ? val : 1;
+    });
+    const sum = safe.reduce((acc, w) => acc + w, 0);
+    return safe.map((w) => (w / sum) * 100);
+  })();
 
-  const [liveWidths, setLiveWidths] = useState<number[] | null>(null);
+  const [livePercents, setLivePercents] = useState<number[] | null>(null);
   const [liveHeight, setLiveHeight] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
-  const scrollWrapperRef = useRef<HTMLDivElement>(null);
-  const widths = liveWidths ?? colWidths;
-  const totalWidth = widths.reduce((sum, w) => sum + w, 0) + (isAdmin ? 38 : 0);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const colPercents = livePercents ?? basePercents;
   const persistedHeight =
     typeof block.customHeight === "number" && Number.isFinite(block.customHeight)
       ? Math.max(100, Math.min(1600, Math.round(block.customHeight)))
@@ -106,10 +110,8 @@ export function IpTableBlockView({
       while (padded.length < nextHeader.length) padded.push("");
       return padded.slice(0, nextHeader.length);
     });
-    const nextWidths = Array.from(
-      { length: nextHeader.length },
-      (_, i) => colWidths[i] ?? 145
-    );
+    const equalPct = Math.round((1000 / nextHeader.length)) / 10;
+    const nextWidths = Array.from({ length: nextHeader.length }, () => equalPct);
     onChange({
       ipTableMode: nextMode,
       rows: [nextHeader, ...(bodyRows.length > 0 ? bodyRows : [Array.from({ length: nextHeader.length }, () => "")])],
@@ -129,13 +131,18 @@ export function IpTableBlockView({
       ...row,
       ri === 0 ? `Kolom ${colCount + 1}` : "",
     ]);
-    onChange({ rows: nextRows, colWidths: [...colWidths, 140] });
+    const raw = [...basePercents, 100 / colCount];
+    const sum = raw.reduce((a, b) => a + b, 0);
+    const nextWidths = raw.map((w) => Math.round((w / sum) * 1000) / 10);
+    onChange({ rows: nextRows, colWidths: nextWidths });
   }
 
   function deleteColumn(cIdx: number) {
     if (colCount <= 1) return;
     const nextRows = rows.map((row) => row.filter((_, ci) => ci !== cIdx));
-    const nextWidths = colWidths.filter((_, ci) => ci !== cIdx);
+    const remaining = basePercents.filter((_, ci) => ci !== cIdx);
+    const sum = remaining.reduce((a, b) => a + b, 0) || 1;
+    const nextWidths = remaining.map((w) => Math.round((w / sum) * 1000) / 10);
     onChange({ rows: nextRows, colWidths: nextWidths });
   }
 
@@ -150,33 +157,50 @@ export function IpTableBlockView({
     onChange({ rows: rows.filter((_, ri) => ri !== rIdx) });
   }
 
-  function startColResize(colIndex: number, event: React.MouseEvent) {
-    if (!isAdmin) return;
+  function startColResize(colIndex: number, event: React.PointerEvent) {
+    if (!isAdmin || colIndex >= colCount - 1) return;
     event.preventDefault();
     event.stopPropagation();
-    const startX = event.clientX;
-    const startW = widths[colIndex] ?? 145;
-    let latest = [...widths];
 
-    function handleMove(e: MouseEvent) {
-      const w = Math.max(85, Math.round(startW + (e.clientX - startX)));
-      latest = widths.map((cur, i) => (i === colIndex ? w : cur));
-      setLiveWidths(latest);
+    const startX = event.clientX;
+    const tableWidth = tableRef.current?.getBoundingClientRect().width || 640;
+    const startPercents = [...colPercents];
+    const leftStart = startPercents[colIndex] ?? 100 / colCount;
+    const rightStart = startPercents[colIndex + 1] ?? 100 / colCount;
+    const pairTotal = leftStart + rightStart;
+    const minColPct = Math.min(10, pairTotal / 3);
+    let latestPercents = [...startPercents];
+
+    function handleMove(moveEvent: PointerEvent) {
+      const deltaPct = ((moveEvent.clientX - startX) / tableWidth) * 100;
+      const nextLeft = Math.max(
+        minColPct,
+        Math.min(pairTotal - minColPct, leftStart + deltaPct)
+      );
+      const nextRight = pairTotal - nextLeft;
+      latestPercents = startPercents.map((pct, i) => {
+        if (i === colIndex) return Math.round(nextLeft * 10) / 10;
+        if (i === colIndex + 1) return Math.round(nextRight * 10) / 10;
+        return Math.round(pct * 10) / 10;
+      });
+      setLivePercents(latestPercents);
     }
 
     function handleUp() {
-      window.removeEventListener("mousemove", handleMove);
-      window.removeEventListener("mouseup", handleUp);
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
-      setLiveWidths(null);
-      onChange({ colWidths: latest });
+      setLivePercents(null);
+      onChange({ colWidths: latestPercents });
     }
 
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
-    window.addEventListener("mousemove", handleMove);
-    window.addEventListener("mouseup", handleUp);
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
   }
 
   function startVerticalResize(event: React.PointerEvent) {
@@ -186,7 +210,7 @@ export function IpTableBlockView({
 
     const startY = event.clientY;
     const startHeight =
-      scrollWrapperRef.current?.getBoundingClientRect().height ??
+      tableRef.current?.getBoundingClientRect().height ??
       persistedHeight ??
       180;
     let latestHeight = Math.max(100, Math.min(1600, Math.round(startHeight)));
@@ -314,48 +338,44 @@ export function IpTableBlockView({
         </div>
       </div>
 
-      <div
-        ref={scrollWrapperRef}
-        style={activeHeight !== null ? { height: `${activeHeight}px` } : undefined}
-        className={`max-w-full overflow-x-auto ${
-          activeHeight !== null
-            ? "overflow-y-auto overscroll-contain"
-            : "overflow-y-visible"
-        }`}
-      >
+      <div className="w-full max-w-full overflow-x-auto overflow-y-visible">
         <table
-          className="border-collapse text-left text-xs sm:text-sm"
-          style={{
-            tableLayout: "fixed",
-            width: `${totalWidth}px`,
-            minWidth: "100%",
-            height: activeHeight !== null ? "100%" : undefined,
-          }}
+          ref={tableRef}
+          className={`w-full table-fixed border-collapse text-left text-xs sm:text-sm ${
+            colCount >= 5 ? "max-[479px]:min-w-[460px]" : ""
+          }`}
+          style={activeHeight !== null ? { height: `${activeHeight}px` } : undefined}
         >
           <colgroup>
-            {widths.map((w, i) => (
-              <col key={i} style={{ width: `${w}px` }} />
+            {colPercents.map((pct, i) => (
+              <col
+                key={i}
+                style={{
+                  width: isAdmin ? `calc((100% - 34px) * ${pct / 100})` : `${pct}%`,
+                }}
+              />
             ))}
-            {isAdmin && <col style={{ width: "38px" }} />}
+            {isAdmin && <col style={{ width: "34px" }} />}
           </colgroup>
           <thead>
             <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/75">
               {rows[0]!.map((headerCell, cIdx) => (
                 <th
                   key={cIdx}
-                  className="group/th relative border-r border-[var(--border-subtle)] px-2.5 py-2 font-semibold text-[var(--text-primary)] last:border-r-0"
+                  className="group/th relative border-r border-[var(--border-subtle)] px-2 py-2 align-top font-semibold text-[var(--text-primary)] whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0"
                 >
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-start gap-1">
                     {isAdmin ? (
-                      <input
-                        type="text"
+                      <AutoGrowCellTextarea
                         value={headerCell}
-                        onChange={(e) => updateCell(0, cIdx, e.target.value)}
-                        aria-label={`Header kolom ${cIdx + 1}`}
-                        className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
+                        onChange={(val) => updateCell(0, cIdx, val)}
+                        ariaLabel={`Header kolom ${cIdx + 1}`}
+                        className="min-w-0 flex-1 text-xs font-semibold text-[var(--text-primary)]"
                       />
                     ) : (
-                      <span className="truncate text-xs">{headerCell}</span>
+                      <span className="whitespace-normal break-words [overflow-wrap:anywhere] text-xs leading-snug">
+                        {headerCell}
+                      </span>
                     )}
                     {isAdmin && colCount > 1 && (
                       <button
@@ -369,13 +389,13 @@ export function IpTableBlockView({
                       </button>
                     )}
                   </div>
-                  {isAdmin && (
+                  {isAdmin && cIdx < colCount - 1 && (
                     <span
                       role="separator"
                       aria-orientation="vertical"
-                      aria-label={`Ubah lebar kolom ${cIdx + 1}`}
-                      onMouseDown={(e) => startColResize(cIdx, e)}
-                      className="column-resize-handle opacity-0 transition-opacity hover:opacity-100"
+                      aria-label={`Ubah proporsi lebar kolom ${cIdx + 1}`}
+                      onPointerDown={(e) => startColResize(cIdx, e)}
+                      className="column-resize-handle touch-none opacity-0 transition-opacity hover:opacity-100"
                     />
                   )}
                 </th>
@@ -393,26 +413,29 @@ export function IpTableBlockView({
                     return (
                       <td
                         key={cIdx}
-                        className="border-r border-[var(--border-subtle)] px-2.5 py-2 align-top last:border-r-0"
+                        className="border-r border-[var(--border-subtle)] px-2 py-2 align-top whitespace-normal break-words [overflow-wrap:anywhere] last:border-r-0"
                       >
                         {isAdmin ? (
-                          <input
-                            type="text"
+                          <AutoGrowCellTextarea
                             value={cell}
-                            onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
-                            aria-label={`Baris ${rIdx} kolom ${cIdx + 1}`}
-                            className={`w-full bg-transparent text-xs text-[var(--text-primary)] focus:outline-none ${
+                            onChange={(val) => updateCell(rIdx, cIdx, val)}
+                            ariaLabel={`Baris ${rIdx} kolom ${cIdx + 1}`}
+                            className={`text-xs text-[var(--text-primary)] ${
                               isIpCol ? "font-code" : ""
                             }`}
                           />
                         ) : (
-                          <span className={isIpCol ? "font-code text-xs" : "text-xs"}>
+                          <div
+                            className={`whitespace-normal break-words [overflow-wrap:anywhere] leading-snug ${
+                              isIpCol ? "font-code text-xs" : "text-xs"
+                            }`}
+                          >
                             <InlineText
                               text={cell}
                               allPages={allPages}
                               onSelectPageById={onSelectPageById}
                             />
-                          </span>
+                          </div>
                         )}
                       </td>
                     );
