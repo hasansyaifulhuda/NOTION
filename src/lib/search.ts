@@ -108,7 +108,7 @@ export function searchWorkspacePages(
         : page.title;
 
     const rawBody =
-      page.content_md.trim() || blocksToPlainText(parseBlocksFromPage(page));
+      (page.content_md ?? "").trim() || blocksToPlainText(parseBlocksFromPage(page));
 
     if (!query) {
       hits.push({

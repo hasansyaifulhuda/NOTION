@@ -32,6 +32,16 @@ export function collectSubtreeIds(
   return visited;
 }
 
+/** Collects all nested descendant IDs (sub-folders, sections, files) under rootId, excluding rootId itself. */
+export function collectDescendantIds(
+  rootId: string,
+  allPages: WorkspacePage[]
+): Set<string> {
+  const ids = collectSubtreeIds(allPages, [rootId]);
+  ids.delete(rootId);
+  return ids;
+}
+
 /**
  * Checks whether a page can be opened/listed for a given role.
  * Blocks Trashed pages, filter section rows, and (for Guest) Private pages or files inside Private folders.
@@ -230,6 +240,22 @@ export function createNewBlock(type: EditorBlockType): EditorBlock {
       return { id, type: "toggle", summary: "", text: "", open: true };
     case "codeBlock":
       return { id, type: "codeBlock", language: "python", code: "" };
+    case "mikrotikWinbox":
+      return {
+        id,
+        type: "mikrotikWinbox",
+        mikrotikData: {
+          title: "Konfigurasi NAT Masquerade",
+          winboxPath: "IP -> Firewall -> NAT -> (+) Add New",
+          params: [
+            { id: crypto.randomUUID(), tab: "General", field: "Chain", value: "srcnat" },
+            { id: crypto.randomUUID(), tab: "General", field: "Out. Interface", value: "ether1" },
+            { id: crypto.randomUUID(), tab: "Action", field: "Action", value: "masquerade" },
+          ],
+          cliCommand:
+            "/ip firewall nat add chain=srcnat out-interface=ether1 action=masquerade",
+        },
+      };
     case "multiPlatformConfig":
       return {
         id,
@@ -360,6 +386,33 @@ export function createNewBlock(type: EditorBlockType): EditorBlock {
   }
 }
 
+export function cloneBlocksWithFreshIds(blocks: EditorBlock[]): EditorBlock[] {
+  return blocks.map((source) => ({
+    ...source,
+    id: crypto.randomUUID(),
+    items: source.items?.map((item) => ({ ...item, id: crypto.randomUUID() })),
+    images: source.images?.map((img) => ({ ...img, id: crypto.randomUUID() })),
+    rows: source.rows?.map((row) => [...row]),
+    colWidths: source.colWidths ? [...source.colWidths] : undefined,
+    platforms: source.platforms ? { ...source.platforms } : undefined,
+    diffData: source.diffData ? { ...source.diffData } : undefined,
+    asciiData: source.asciiData ? { ...source.asciiData } : undefined,
+    diagnosticSteps: source.diagnosticSteps?.map((s) => ({
+      ...s,
+      id: crypto.randomUUID(),
+    })),
+    mikrotikData: source.mikrotikData
+      ? {
+          ...source.mikrotikData,
+          params: source.mikrotikData.params.map((p) => ({
+            ...p,
+            id: crypto.randomUUID(),
+          })),
+        }
+      : undefined,
+  }));
+}
+
 export function serializeBlocksToDoc(
   blocks: EditorBlock[],
   existingMeta?: TiptapDocument["meta"]
@@ -386,6 +439,19 @@ export function blocksToPlainText(blocks: EditorBlock[]): string {
       }
       if (block.type === "codeBlock") {
         return [block.title ?? "", block.code ?? ""].filter(Boolean).join("\n");
+      }
+      if (block.type === "mikrotikWinbox") {
+        const mk = block.mikrotikData;
+        return [
+          mk?.title ?? "",
+          mk?.winboxPath ?? "",
+          ...(mk?.params ?? []).map((p) =>
+            [p.tab, p.field, p.value].filter(Boolean).join(" ")
+          ),
+          mk?.cliCommand ?? "",
+        ]
+          .filter(Boolean)
+          .join("\n");
       }
       if (block.type === "multiPlatformConfig") {
         return [
@@ -471,9 +537,19 @@ export function blocksToMarkdown(title: string, blocks: EditorBlock[]): string {
       case "quote":
         sections.push((b.text ?? "").split("\n").map((l) => `> ${l}`).join("\n"));
         break;
-      case "callout":
-        sections.push(`> **Catatan:** ${b.text ?? ""}`);
+      case "callout": {
+        const tag =
+          b.calloutTheme === "tips"
+            ? "[!TIP]"
+            : b.calloutTheme === "warning"
+              ? "[!WARNING]"
+              : b.calloutTheme === "important"
+                ? "[!IMPORTANT]"
+                : "[!NOTE]";
+        const bodyLines = (b.text ?? "").split("\n").map((l) => `> ${l}`);
+        sections.push([`> ${tag}`, ...bodyLines].join("\n"));
         break;
+      }
       case "toggle":
         sections.push(`<details>\n<summary>${b.summary || "Detail"}</summary>\n\n${b.text ?? ""}\n</details>`);
         break;
@@ -489,6 +565,32 @@ export function blocksToMarkdown(title: string, blocks: EditorBlock[]): string {
       case "codeBlock":
         sections.push(`\`\`\`${b.language ?? ""}\n${b.code ?? ""}\n\`\`\``);
         break;
+      case "mikrotikWinbox": {
+        const mk = b.mikrotikData;
+        if (mk) {
+          const outLines: string[] = [];
+          if (mk.title.trim()) outLines.push(`Title: ${mk.title.trim()}`);
+          if (mk.winboxPath.trim()) outLines.push(`Path: ${mk.winboxPath.trim()}`);
+          for (const row of mk.params) {
+            if (!row.field.trim() && !row.value.trim()) continue;
+            const prefix = row.tab?.trim() ? `${row.tab.trim()} | ` : "";
+            outLines.push(`${prefix}${row.field.trim()}: ${row.value.trim()}`);
+          }
+          if (mk.cliCommand.trim()) {
+            const cli = mk.cliCommand.trim();
+            if (cli.includes("\n")) {
+              outLines.push("CLI:");
+              outLines.push(cli);
+            } else {
+              outLines.push(`CLI: ${cli}`);
+            }
+          }
+          if (outLines.length > 0) {
+            sections.push(`\`\`\`mikrotik-winbox\n${outLines.join("\n")}\n\`\`\``);
+          }
+        }
+        break;
+      }
       case "multiPlatformConfig": {
         const parts: string[] = [];
         if (b.platforms?.cisco?.trim()) {
@@ -520,7 +622,7 @@ export function blocksToMarkdown(title: string, blocks: EditorBlock[]): string {
         const d = b.diffData;
         if (d) {
           sections.push(
-            `#### ${d.wrongTitle}\n\`\`\`${d.syntax}\n${d.wrongCode}\n\`\`\`\n${d.wrongNote}\n\n#### ${d.rightTitle}\n\`\`\`${d.syntax}\n${d.rightCode}\n\`\`\`\n${d.rightNote}`
+            `### ${d.wrongTitle}\n\`\`\`${d.syntax}\n${d.wrongCode}\n\`\`\`\n${d.wrongNote}\n\n### ${d.rightTitle}\n\`\`\`${d.syntax}\n${d.rightCode}\n\`\`\`\n${d.rightNote}`
           );
         }
         break;
@@ -555,6 +657,11 @@ export function blocksToMarkdown(title: string, blocks: EditorBlock[]): string {
       }
       case "image": {
         const imgs = normalizeBlockImages(b);
+        if (imgs.length === 0) {
+          const placeholder = (b.caption || b.alt || "").trim();
+          if (placeholder) sections.push(`[GAMBAR: ${placeholder}]`);
+          break;
+        }
         const lines = imgs.map((img) => {
           const { primary } = buildDriveImageUrls(img.fileId, img.src);
           const cap = img.caption ? `\n*${img.caption}*` : "";
@@ -1126,6 +1233,99 @@ function parseImageLine(trimmed: string): EditorBlock | null {
   return null;
 }
 
+function parseMikrotikWinboxLines(
+  rawLines: string[],
+  initialTitle = ""
+): EditorBlock {
+  let title = initialTitle.trim();
+  let winboxPath = "";
+  const params: Array<{ id: string; field: string; value: string; tab?: string }> = [];
+  const cliLines: string[] = [];
+  let inCliSection = false;
+
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      if (inCliSection && cliLines.length > 0) cliLines.push("");
+      continue;
+    }
+
+    const cliHeader = trimmed.match(
+      /^(?:[-*+]\s+)?(?:CLI|Command|Perintah|Terminal|RouterOS(?:\s+CLI)?)\s*:\s*(.*)$/i
+    );
+    if (cliHeader) {
+      inCliSection = true;
+      const inlineCmd = cliHeader[1]?.trim().replace(/^`|`$/g, "") ?? "";
+      if (inlineCmd) cliLines.push(inlineCmd);
+      continue;
+    }
+
+    if (inCliSection) {
+      cliLines.push(raw.replace(/^\s{0,2}/, ""));
+      continue;
+    }
+
+    const clean = trimmed.replace(/^[-*+]\s+/, "");
+    const titleMatch = clean.match(/^(?:Title|Judul)\s*:\s*(.+)$/i);
+    if (titleMatch && !title) {
+      title = titleMatch[1]!.trim();
+      continue;
+    }
+
+    const pathMatch = clean.match(/^(?:Path|Menu|WinBox(?:\s+Path)?|Jalur(?:\s+Menu)?)\s*:\s*(.+)$/i);
+    if (pathMatch) {
+      winboxPath = pathMatch[1]!.trim();
+      continue;
+    }
+
+    if (/^(?:Params?|Parameters?)\s*:?\s*$/i.test(clean)) {
+      continue;
+    }
+
+    if (clean.startsWith("/")) {
+      inCliSection = true;
+      cliLines.push(clean);
+      continue;
+    }
+
+    const tabFieldMatch = clean.match(/^([^|:]+)\|\s*([^:]+)\s*:\s*(.*)$/);
+    if (tabFieldMatch) {
+      const tab = tabFieldMatch[1]!.trim();
+      const field = tabFieldMatch[2]!.trim();
+      const value = tabFieldMatch[3]!.trim();
+      if (field || value) {
+        params.push({
+          id: crypto.randomUUID(),
+          ...(tab ? { tab } : {}),
+          field,
+          value,
+        });
+      }
+      continue;
+    }
+
+    const kvMatch = clean.match(/^([^:]{1,48})\s*:\s*(.+)$/);
+    if (kvMatch) {
+      params.push({
+        id: crypto.randomUUID(),
+        field: kvMatch[1]!.trim(),
+        value: kvMatch[2]!.trim(),
+      });
+    }
+  }
+
+  return {
+    id: crypto.randomUUID(),
+    type: "mikrotikWinbox",
+    mikrotikData: {
+      title,
+      winboxPath,
+      params,
+      cliCommand: cliLines.join("\n").trim(),
+    },
+  };
+}
+
 /**
  * Converts AI-generated Markdown text into native CLOUDNOTE EditorBlock items
  * (headings, paragraphs with bold/italic/code/superscript, lists, callouts,
@@ -1158,12 +1358,12 @@ export function parseAiMarkdownToBlocks(rawMarkdown: string): EditorBlock[] {
       continue;
     }
 
-    // 1. Fenced code block (```lang or ~~~lang)
+    // 1. Fenced code block (```lang or ~~~lang), including ```mikrotik-winbox
     const fenceMatch = trimmed.match(/^(```+|~~~+)\s*([A-Za-z0-9_+#-]*)/);
     if (fenceMatch) {
       const fenceChar = fenceMatch[1]![0]!;
       const fenceLen = fenceMatch[1]!.length;
-      const lang = mapAiCodeLanguage(fenceMatch[2] ?? "");
+      const rawLang = (fenceMatch[2] ?? "").trim().toLowerCase();
       const codeLines: string[] = [];
       i += 1;
       while (i < lines.length) {
@@ -1176,13 +1376,17 @@ export function parseAiMarkdownToBlocks(rawMarkdown: string): EditorBlock[] {
         codeLines.push(cur);
         i += 1;
       }
-      blocks.push({
-        id: crypto.randomUUID(),
-        type: "codeBlock",
-        language: lang,
-        code: codeLines.join("\n"),
-        wrap: false,
-      });
+      if (rawLang === "mikrotik-winbox" || rawLang === "winbox") {
+        blocks.push(parseMikrotikWinboxLines(codeLines));
+      } else {
+        blocks.push({
+          id: crypto.randomUUID(),
+          type: "codeBlock",
+          language: mapAiCodeLanguage(rawLang),
+          code: codeLines.join("\n"),
+          wrap: false,
+        });
+      }
       continue;
     }
 
@@ -1254,7 +1458,7 @@ export function parseAiMarkdownToBlocks(rawMarkdown: string): EditorBlock[] {
       continue;
     }
 
-    // 6. Blockquote & Callout (> ...)
+    // 6. Blockquote, Callout, & MikroTik WinBox Admonition (> ...)
     if (trimmed.startsWith(">")) {
       const quoteLines: string[] = [];
       while (i < lines.length) {
@@ -1262,6 +1466,13 @@ export function parseAiMarkdownToBlocks(rawMarkdown: string): EditorBlock[] {
         if (!qt.startsWith(">")) break;
         quoteLines.push(qt.replace(/^>\s?/, ""));
         i += 1;
+      }
+      const mkAdmonition = (quoteLines[0] ?? "").trim().match(/^\[!MIKROTIK\]\s*(.*)$/i);
+      if (mkAdmonition) {
+        blocks.push(
+          parseMikrotikWinboxLines(quoteLines.slice(1), mkAdmonition[1] ?? "")
+        );
+        continue;
       }
       const resolved = resolveCalloutFromQuoteLines(quoteLines);
       if (resolved.isCallout) {

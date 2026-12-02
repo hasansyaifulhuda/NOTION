@@ -68,6 +68,7 @@ export type EditorBlockType =
   | "callout"
   | "toggle"
   | "codeBlock"
+  | "mikrotikWinbox"
   | "multiPlatformConfig"
   | "labStep"
   | "ipTable"
@@ -117,6 +118,20 @@ export interface DiagnosticStepItem {
   command: string;
 }
 
+export interface MikrotikParamRow {
+  id: string;
+  field: string;
+  value: string;
+  tab?: string;
+}
+
+export interface MikrotikWinboxData {
+  title: string;
+  winboxPath: string;
+  params: MikrotikParamRow[];
+  cliCommand: string;
+}
+
 export interface EditorBlock {
   id: string;
   type: EditorBlockType;
@@ -135,6 +150,7 @@ export interface EditorBlock {
   asciiData?: AsciiArtData;
   diagnosticTitle?: string;
   diagnosticSteps?: DiagnosticStepItem[];
+  mikrotikData?: MikrotikWinboxData;
   videoOrientation?: "landscape" | "portrait";
   fileId?: string;
   src?: string;
@@ -216,7 +232,6 @@ export interface PageMark {
   is_pinned: boolean;
   is_locked?: boolean;
   read_status: ReadStatus;
-  sticky_note: string;
   local_highlights: LocalHighlight[];
   font_family: PageFont;
   font_size?: PageFontSize;

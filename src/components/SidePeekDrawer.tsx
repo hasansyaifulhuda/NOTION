@@ -153,6 +153,44 @@ export function SidePeekDrawer({
                     </pre>
                   );
                 }
+                if (b.type === "mikrotikWinbox" && b.mikrotikData) {
+                  const mk = b.mikrotikData;
+                  const steps = mk.winboxPath
+                    .split(/\s*(?:->|→|»|>)\s*/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  return (
+                    <div
+                      key={b.id}
+                      className="space-y-2 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs"
+                    >
+                      {mk.title && (
+                        <p className="font-semibold text-[var(--text-primary)]">{mk.title}</p>
+                      )}
+                      {steps.length > 0 && (
+                        <p className="font-code text-[11px] text-[var(--accent)] break-words">
+                          {steps.join(" -> ")}
+                        </p>
+                      )}
+                      {mk.params.length > 0 && (
+                        <ul className="space-y-1">
+                          {mk.params.map((p) => (
+                            <li key={p.id} className="break-words text-[var(--text-primary)]">
+                              {p.tab ? `[${p.tab}] ` : ""}
+                              <strong>{p.field}:</strong>{" "}
+                              <code className="font-code">{p.value}</code>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {mk.cliCommand.trim() && (
+                        <pre className="overflow-x-auto rounded-[6px] bg-[#191816] p-2 font-code text-[11px] text-[#f1ede4]">
+                          <code>{mk.cliCommand}</code>
+                        </pre>
+                      )}
+                    </div>
+                  );
+                }
                 if (b.type === "callout") {
                   return (
                     <div
@@ -200,10 +238,10 @@ export function SidePeekDrawer({
                 return null;
               })}
             </div>
-          ) : page.content_md.trim() ? (
+          ) : (page.content_md ?? "").trim() ? (
             <div className="mt-6 whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">
               <InlineText
-                text={page.content_md}
+                text={page.content_md ?? ""}
                 allPages={allPages}
                 onSelectPageById={handleInternalLink}
               />
@@ -238,9 +276,9 @@ export function SidePeekDrawer({
             </div>
           )}
 
-          {previewBlocks.length === 0 && !page.content_md.trim() && childPages.length === 0 && (
+          {previewBlocks.length === 0 && !(page.content_md ?? "").trim() && childPages.length === 0 && (
             <p className="mt-6 text-sm text-[var(--text-secondary)]">
-              No pages yet
+              Belum ada konten di halaman ini.
             </p>
           )}
         </div>

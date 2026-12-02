@@ -21,6 +21,7 @@ import {
   Paperclip,
   Pilcrow,
   Quote,
+  SlidersHorizontal,
   Sparkles,
   SquareTerminal,
   Table2,
@@ -47,6 +48,7 @@ export type BlockCatalogActionId =
   | "codeCisco"
   | "codeLinux"
   | "codeMikrotik"
+  | "mikrotikWinbox"
   | "multiPlatformConfig"
   | "ipTable"
   | "diffComparison"
@@ -181,6 +183,12 @@ export const BLOCK_MENU_GROUPS: BlockCatalogGroup[] = [
         label: "Blok MikroTik RouterOS",
         description: "Terminal RouterOS (menu /ip, add/set/print, key=value)",
         Icon: Cpu,
+      },
+      {
+        id: "mikrotikWinbox",
+        label: "MikroTik WinBox / CLI",
+        description: "Jalur menu WinBox, tabel parameter, & perintah RouterOS CLI",
+        Icon: SlidersHorizontal,
       },
       {
         id: "multiPlatformConfig",

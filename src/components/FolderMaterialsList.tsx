@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -8,6 +8,8 @@ import {
   ArrowUp,
   CheckCircle2,
   ChevronRight,
+  Globe,
+  Lock,
   MoreHorizontal,
   PanelRight,
   Pencil,
@@ -30,6 +32,7 @@ interface FolderMaterialsListProps {
   onSelectPage: (pageId: string) => void;
   onSidePeek?: (page: WorkspacePage) => void;
   onEditMaterial: (page: WorkspacePage) => void;
+  onTogglePublish?: (page: WorkspacePage) => void;
   onMoveMaterial: (
     groupItems: WorkspacePage[],
     index: number,
@@ -46,6 +49,7 @@ function MaterialRowMenu({
   canMoveUp,
   canMoveDown,
   onEdit,
+  onTogglePublish,
   onMoveUp,
   onMoveDown,
   onDelete,
@@ -54,6 +58,7 @@ function MaterialRowMenu({
   canMoveUp: boolean;
   canMoveDown: boolean;
   onEdit: () => void;
+  onTogglePublish?: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDelete: () => void;
@@ -91,7 +96,7 @@ function MaterialRowMenu({
         aria-expanded={open}
         aria-label={`Opsi materi ${item.title}`}
         title="Opsi materi"
-        className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+        className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] sm:h-7 sm:w-7 sm:rounded-[5px]"
       >
         <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
       </button>
@@ -101,7 +106,7 @@ function MaterialRowMenu({
           role="menu"
           aria-label={`Menu aksi ${item.title}`}
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-0 top-8 z-40 w-48 max-w-[calc(100vw-2rem)] rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-xl"
+          className="absolute right-0 top-10 z-40 w-48 max-w-[calc(100vw-2rem)] rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-xl sm:top-8"
         >
           <button
             type="button"
@@ -110,11 +115,35 @@ function MaterialRowMenu({
               setOpen(false);
               onEdit();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[34px]"
           >
             <Pencil className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
             <span>Ubah Nama &amp; Ikon</span>
           </button>
+
+          {onTogglePublish && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onTogglePublish();
+              }}
+              className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[34px]"
+            >
+              {item.is_published ? (
+                <>
+                  <Lock className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Jadikan Pribadi</span>
+                </>
+              ) : (
+                <>
+                  <Globe className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Jadikan Public</span>
+                </>
+              )}
+            </button>
+          )}
 
           <div className="my-1 border-t border-[var(--border-subtle)]" />
 
@@ -126,7 +155,7 @@ function MaterialRowMenu({
               setOpen(false);
               onMoveUp();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 sm:min-h-[34px]"
           >
             <ArrowUp className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
             <span>Geser ke Atas</span>
@@ -140,7 +169,7 @@ function MaterialRowMenu({
               setOpen(false);
               onMoveDown();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 sm:min-h-[34px]"
           >
             <ArrowDown className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
             <span>Geser ke Bawah</span>
@@ -155,7 +184,7 @@ function MaterialRowMenu({
               setOpen(false);
               onDelete();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)] sm:min-h-[34px]"
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>Pindah ke Sampah</span>
@@ -175,6 +204,7 @@ const MaterialRow = memo(function MaterialRow({
   onSelectPage,
   onSidePeek,
   onEditMaterial,
+  onTogglePublish,
   onMoveMaterial,
   onDeleteMaterial,
 }: {
@@ -186,6 +216,7 @@ const MaterialRow = memo(function MaterialRow({
   onSelectPage: (pageId: string) => void;
   onSidePeek?: (page: WorkspacePage) => void;
   onEditMaterial: (page: WorkspacePage) => void;
+  onTogglePublish?: (page: WorkspacePage) => void;
   onMoveMaterial: (
     groupItems: WorkspacePage[],
     index: number,
@@ -196,7 +227,7 @@ const MaterialRow = memo(function MaterialRow({
   const isSubFolder = isFolderPage(item);
   return (
     <li className="group relative [&:has([aria-expanded='true'])]:z-30">
-      <div className="flex min-h-[46px] items-center justify-between gap-2.5 rounded-xl border border-black/10 bg-black/[0.015] px-3.5 py-2 transition-all duration-200 hover:border-black/20 hover:bg-black/[0.04] hover:shadow-[0_2px_12px_rgba(0,0,0,0.04)] active:scale-[0.99] active:bg-black/[0.06] dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-white/25 dark:hover:bg-white/[0.06] dark:hover:shadow-[0_0_15px_rgba(255,255,255,0.04)] dark:active:bg-white/[0.08]">
+      <div className="flex min-h-[46px] items-center justify-between gap-2.5 rounded-xl border border-black/10 bg-black/[0.015] px-3.5 py-2 transition-colors duration-200 hover:border-black/20 hover:bg-black/[0.04] hover:shadow-[0_2px_12px_rgba(0,0,0,0.04)] active:bg-black/[0.06] dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-white/25 dark:hover:bg-white/[0.06] dark:hover:shadow-[0_0_15px_rgba(255,255,255,0.04)] dark:active:bg-white/[0.08]">
         <button
           type="button"
           onClick={() => onSelectPage(item.id)}
@@ -265,6 +296,9 @@ const MaterialRow = memo(function MaterialRow({
               canMoveUp={index > 0}
               canMoveDown={index < rows.length - 1}
               onEdit={() => onEditMaterial(item)}
+              onTogglePublish={
+                onTogglePublish ? () => onTogglePublish(item) : undefined
+              }
               onMoveUp={() => onMoveMaterial(rows, index, "up")}
               onMoveDown={() => onMoveMaterial(rows, index, "down")}
               onDelete={() => onDeleteMaterial(item)}
@@ -276,7 +310,7 @@ const MaterialRow = memo(function MaterialRow({
   );
 });
 
-export function FolderMaterialsList({
+export const FolderMaterialsList = memo(function FolderMaterialsList({
   materials,
   sections = [],
   role,
@@ -284,17 +318,36 @@ export function FolderMaterialsList({
   onSelectPage,
   onSidePeek,
   onEditMaterial,
+  onTogglePublish,
   onMoveMaterial,
   onDeleteMaterial,
   onRenameSection,
   onMoveSection,
   onDeleteSection,
 }: FolderMaterialsListProps) {
-  const validSectionIds = new Set(sections.map((s) => s.id));
-  const ungrouped = materials.filter((item) => {
-    const sid = getItemGroupSectionId(item);
-    return !sid || !validSectionIds.has(sid);
-  });
+  const { ungrouped, visibleSections } = useMemo(() => {
+    const validSectionIds = new Set(sections.map((s) => s.id));
+    const groupedMap = new Map<string, WorkspacePage[]>();
+    const ungroupedRows: WorkspacePage[] = [];
+    for (const item of materials) {
+      const sid = getItemGroupSectionId(item);
+      if (sid && validSectionIds.has(sid)) {
+        const bucket = groupedMap.get(sid);
+        if (bucket) bucket.push(item);
+        else groupedMap.set(sid, [item]);
+      } else {
+        ungroupedRows.push(item);
+      }
+    }
+    const vis = sections
+      .map((sec, idx) => ({
+        section: sec,
+        index: idx,
+        items: groupedMap.get(sec.id) ?? [],
+      }))
+      .filter((entry) => role === "admin" || entry.items.length > 0);
+    return { ungrouped: ungroupedRows, visibleSections: vis };
+  }, [materials, sections, role]);
 
   function renderRows(rows: WorkspacePage[]) {
     return (
@@ -315,6 +368,7 @@ export function FolderMaterialsList({
               onSelectPage={onSelectPage}
               onSidePeek={onSidePeek}
               onEditMaterial={onEditMaterial}
+              onTogglePublish={onTogglePublish}
               onMoveMaterial={onMoveMaterial}
               onDeleteMaterial={onDeleteMaterial}
             />
@@ -324,20 +378,17 @@ export function FolderMaterialsList({
     );
   }
 
-  const visibleSections = sections
-    .map((sec, idx) => ({
-      section: sec,
-      index: idx,
-      items: materials.filter((m) => getItemGroupSectionId(m) === sec.id),
-    }))
-    .filter((entry) => role === "admin" || entry.items.length > 0);
-
   return (
     <section aria-label="Daftar file materi dalam folder" className="mt-5 space-y-6">
       {ungrouped.length === 0 && visibleSections.length === 0 ? (
-        <p className="py-8 text-center text-sm text-[var(--text-secondary)]">
-          No files yet
-        </p>
+        <div className="py-8 text-center text-sm text-[var(--text-secondary)]">
+          <p>Belum ada materi di folder ini.</p>
+          {role === "admin" && (
+            <p className="mt-1 text-xs text-[var(--text-secondary)]/80">
+              Gunakan tombol New File atau New Folder di atas untuk mulai menambahkan.
+            </p>
+          )}
+        </div>
       ) : (
         <>
           {ungrouped.length > 0 && renderRows(ungrouped)}
@@ -353,14 +404,14 @@ export function FolderMaterialsList({
                 </h2>
 
                 {role === "admin" && (
-                  <div className="flex shrink-0 items-center gap-0.5 opacity-85 transition-opacity group-hover/sec:opacity-100">
+                  <div className="flex shrink-0 items-center gap-1 opacity-85 transition-opacity group-hover/sec:opacity-100 sm:gap-0.5">
                     {onRenameSection && (
                       <button
                         type="button"
                         onClick={() => onRenameSection(section)}
                         aria-label={`Ubah judul section ${section.title}`}
                         title="Ubah judul section"
-                        className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:h-7 sm:w-7 sm:rounded-[5px]"
                       >
                         <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                       </button>
@@ -373,7 +424,7 @@ export function FolderMaterialsList({
                           onClick={() => onMoveSection(index, "up")}
                           aria-label={`Geser section ${section.title} ke atas`}
                           title="Geser ke atas"
-                          className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                          className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 sm:h-7 sm:w-7 sm:rounded-[5px]"
                         >
                           <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                         </button>
@@ -383,7 +434,7 @@ export function FolderMaterialsList({
                           onClick={() => onMoveSection(index, "down")}
                           aria-label={`Geser section ${section.title} ke bawah`}
                           title="Geser ke bawah"
-                          className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                          className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 sm:h-7 sm:w-7 sm:rounded-[5px]"
                         >
                           <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                         </button>
@@ -395,7 +446,7 @@ export function FolderMaterialsList({
                         onClick={() => onDeleteSection(section)}
                         aria-label={`Hapus judul section ${section.title}`}
                         title="Hapus section (file tetap aman)"
-                        className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
+                        className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] sm:h-7 sm:w-7 sm:rounded-[5px]"
                       >
                         <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                       </button>
@@ -417,7 +468,7 @@ export function FolderMaterialsList({
       )}
     </section>
   );
-}
+});
 
 interface SiblingPageNavProps {
   prevPage: WorkspacePage | null;

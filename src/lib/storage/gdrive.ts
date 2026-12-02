@@ -224,7 +224,7 @@ export function buildMarkdownBackup(pages: WorkspacePage[]): string {
       const renderedBody =
         parsedBlocks.length > 0
           ? blocksToMarkdown(page.title, parsedBlocks)
-          : `# ${page.title}\n\n${page.content_md.trim()}`;
+          : `# ${page.title}\n\n${(page.content_md ?? "").trim()}`;
       const metaHeader = `<!-- slug: ${page.slug} | status: ${status} | updated: ${page.updated_at} -->\n\n`;
       return `${metaHeader}${renderedBody.trim()}\n`;
     })

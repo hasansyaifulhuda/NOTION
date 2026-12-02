@@ -142,7 +142,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
         aria-expanded={open}
         aria-label="Menu pengaturan dan utilitas"
         title="Pengaturan dan utilitas"
-        className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
+        className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
       >
         <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
       </button>
@@ -200,7 +200,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                       role="menuitemradio"
                       aria-checked={active}
                       onClick={() => onChangeFontSize(opt.value)}
-                      className={`flex min-h-[34px] items-center justify-center rounded-[6px] border px-2 text-xs transition-colors ${
+                      className={`flex min-h-[40px] items-center justify-center rounded-[6px] border px-2 text-xs transition-colors sm:min-h-[34px] ${
                         active
                           ? "border-[var(--accent)] bg-[var(--bg-active)] font-medium text-[var(--accent)]"
                           : "border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -219,7 +219,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     role="menuitemcheckbox"
                     aria-checked={Boolean(isPinned)}
                     onClick={onTogglePin}
-                    className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] md:hidden"
+                    className="flex min-h-[42px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px] md:hidden"
                   >
                     <span className="flex items-center gap-2">
                       <Pin className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
@@ -233,7 +233,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     type="button"
                     role="menuitem"
                     onClick={onCycleReadStatus}
-                    className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] md:hidden"
+                    className="flex min-h-[42px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px] md:hidden"
                   >
                     <span className="flex items-center gap-2">
                       <CheckCircle2 className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
@@ -247,7 +247,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                   role="menuitemcheckbox"
                   aria-checked={fullWidth}
                   onClick={onToggleFullWidth}
-                  className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex min-h-[42px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                 >
                   <span>Lebar Penuh (Full Width)</span>
                   <span
@@ -265,7 +265,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                   type="button"
                   role="menuitem"
                   onClick={() => runAndClose(onToggleFocusMode)}
-                  className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex min-h-[42px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                 >
                   <span className="flex items-center gap-2">
                     <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -378,7 +378,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     role="menuitemcheckbox"
                     aria-checked={Boolean(isLocked)}
                     onClick={() => runAndClose(onToggleLock)}
-                    className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="flex min-h-[42px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                   >
                     <span className="flex items-center gap-2">
                       {isLocked ? (
@@ -460,7 +460,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                   type="button"
                   role="menuitem"
                   onClick={() => runAndClose(onOpenTrash)}
-                  className="flex min-h-[38px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex min-h-[42px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                 >
                   <span className="flex items-center gap-2">
                     <Trash2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />

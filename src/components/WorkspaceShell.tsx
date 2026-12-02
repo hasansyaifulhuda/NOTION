@@ -32,7 +32,6 @@ import {
   RefreshCw,
   Search,
   Sparkles,
-  StickyNote,
   Sun,
   Trash2,
   WifiOff,
@@ -56,6 +55,7 @@ import {
   resetAllDeviceMarks,
   setDevicePreference,
   upsertCachedPage,
+  upsertCachedPages,
   upsertPageMark,
 } from "@/lib/storage/dexie";
 import {
@@ -68,10 +68,10 @@ import {
   getSupabaseClient,
   isSupabaseConfigured,
   updateRemotePage,
+  updateRemotePagesPublishState,
 } from "@/lib/storage/supabase";
 import type {
   AccessRole,
-  EditorBlock,
   FolderContentSection,
   PageFont,
   PageFontSize,
@@ -83,6 +83,8 @@ import type {
 } from "@/types/workspace";
 import {
   blocksToMarkdown,
+  cloneBlocksWithFreshIds,
+  collectDescendantIds,
   collectSubtreeIds,
   getAncestorChain,
   getFolderContentSections,
@@ -222,10 +224,6 @@ const SidePeekDrawer = dynamic(
   () => import("@/components/SidePeekDrawer").then((m) => m.SidePeekDrawer),
   { ssr: false }
 );
-const StickyNotePanel = dynamic(
-  () => import("@/components/StickyNotePanel").then((m) => m.StickyNotePanel),
-  { ssr: false }
-);
 const TrashModal = dynamic(
   () => import("@/components/TrashModal").then((m) => m.TrashModal),
   { ssr: false }
@@ -284,8 +282,6 @@ export function WorkspaceShell() {
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [toolsModalOpen, setToolsModalOpen] = useState(false);
-  const [stickyOpen, setStickyOpen] = useState(false);
-  const [globalStickyNote, setGlobalStickyNote] = useState("");
   const [sidePeekPage, setSidePeekPage] = useState<WorkspacePage | null>(null);
   const [aiNotesModal, setAiNotesModal] = useState<{
     open: boolean;
@@ -311,9 +307,10 @@ export function WorkspaceShell() {
   const [syncing, setSyncing] = useState(false);
   const [loadingContentPageId, setLoadingContentPageId] = useState<string | null>(null);
   const [failedContentPageId, setFailedContentPageId] = useState<string | null>(null);
-  const [readingProgress, setReadingProgress] = useState(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
+  const readingBarRef = useRef<HTMLDivElement>(null);
+  const inFlightPublishIdsRef = useRef<Set<string>>(new Set());
   const lastSyncAtRef = useRef(0);
   const inFlightContentFetchesRef = useRef<Map<string, Promise<WorkspacePage | null>>>(
     new Map()
@@ -688,7 +685,7 @@ export function WorkspaceShell() {
     return () => subscription.unsubscribe();
   }, [syncFromSupabase]);
 
-  // Reading progress bar (2px top) and smooth floating Scroll-to-Top button.
+  // Reading progress bar (2px top, GPU-composited via DOM ref) and Scroll-to-Top button.
   useEffect(() => {
     if (typeof window === "undefined") return;
     let rafId: number | null = null;
@@ -698,11 +695,14 @@ export function WorkspaceShell() {
       const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
       const scrollHeight =
         document.documentElement.scrollHeight - window.innerHeight;
-      const progress =
+      const ratio =
         scrollHeight > 120
-          ? Math.max(0, Math.min(100, (scrollTop / scrollHeight) * 100))
+          ? Math.max(0, Math.min(1, scrollTop / scrollHeight))
           : 0;
-      setReadingProgress(progress);
+      if (readingBarRef.current) {
+        readingBarRef.current.style.transform = `scaleX(${ratio})`;
+        readingBarRef.current.style.opacity = ratio > 0 ? "1" : "0";
+      }
       setShowScrollTop(scrollTop > 360);
     }
 
@@ -725,18 +725,13 @@ export function WorkspaceShell() {
     let active = true;
 
     async function bootstrap() {
-      const [savedTheme, savedQuickNote, marks, authState] = await Promise.all([
+      const [savedTheme, marks, authState] = await Promise.all([
         getDevicePreference("theme"),
-        getDevicePreference("quick_sticky_note"),
         getAllPageMarks(),
         getCurrentAuthState(),
       ]);
 
       if (!active) return;
-
-      if (typeof savedQuickNote === "string") {
-        setGlobalStickyNote(savedQuickNote);
-      }
 
       const storedLocalTheme =
         typeof window !== "undefined"
@@ -1054,6 +1049,96 @@ export function WorkspaceShell() {
     }
   }
 
+  async function handleTogglePublish(target: WorkspacePage) {
+    if (auth.role !== "admin") return;
+    if (inFlightPublishIdsRef.current.has(target.id)) return;
+    if (supabaseReady && isOffline) {
+      setErrorMessage("Sedang offline. Status visibilitas hanya dapat diubah saat terhubung.");
+      return;
+    }
+    setErrorMessage(null);
+    const liveTarget =
+      pagesRef.current.find((item) => item.id === target.id) ?? target;
+    const nextPublished = !liveTarget.is_published;
+    const allPages = pagesRef.current;
+    const isFolder = isFolderPage(liveTarget);
+    const affectedIds = isFolder
+      ? new Set<string>([
+          liveTarget.id,
+          ...collectDescendantIds(liveTarget.id, allPages),
+        ])
+      : new Set<string>([liveTarget.id]);
+    const targets = allPages.filter(
+      (item) => affectedIds.has(item.id) && !item.deleted_at
+    );
+    if (targets.length === 0) return;
+
+    inFlightPublishIdsRef.current.add(liveTarget.id);
+    const now = new Date().toISOString();
+    try {
+      const targetIdList = targets.map((item) => item.id);
+      const remoteRows = supabaseReady
+        ? await updateRemotePagesPublishState(targetIdList, nextPublished)
+        : [];
+      const remoteById = new Map(remoteRows.map((row) => [row.id, row]));
+      if (supabaseReady && remoteById.size === 0) {
+        throw new Error("Tidak ada halaman yang diperbarui di Database.");
+      }
+
+      const updatedMap = new Map<string, WorkspacePage>();
+      for (const item of targets) {
+        if (supabaseReady && !remoteById.has(item.id)) continue;
+        const remote = remoteById.get(item.id);
+        updatedMap.set(item.id, {
+          ...item,
+          is_published: remote ? remote.is_published : nextPublished,
+          updated_at: remote ? remote.updated_at : now,
+        });
+      }
+
+      await upsertCachedPages(Array.from(updatedMap.values()));
+      const nextPages = pagesRef.current.map(
+        (item) => updatedMap.get(item.id) ?? item
+      );
+      pagesRef.current = nextPages;
+      setPages(nextPages);
+      saveOfflinePagesSnapshot(nextPages);
+      setSidePeekPage((prev) =>
+        prev ? updatedMap.get(prev.id) ?? prev : prev
+      );
+
+      const nextById = new Map(nextPages.map((p) => [p.id, p]));
+      const hasPrivateAncestor =
+        nextPublished &&
+        getAncestorChain(liveTarget, nextById).some((anc) => !anc.is_published);
+      const ancestorNote = hasPrivateAncestor
+        ? " (catatan: folder induknya masih Pribadi)"
+        : "";
+
+      if (isFolder && updatedMap.size > 1) {
+        setSyncMessage(
+          nextPublished
+            ? `Folder "${liveTarget.title}" & seluruh isinya diubah menjadi Public${ancestorNote}.`
+            : `Folder "${liveTarget.title}" & seluruh isinya diubah menjadi Pribadi.`
+        );
+      } else {
+        setSyncMessage(
+          nextPublished
+            ? `"${liveTarget.title}" diubah menjadi Public${ancestorNote}.`
+            : `"${liveTarget.title}" diubah menjadi Pribadi (Lokal).`
+        );
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Gagal memperbarui status visibilitas."
+      );
+    } finally {
+      inFlightPublishIdsRef.current.delete(liveTarget.id);
+    }
+  }
+
   async function handleCreateFolderInline(
     title: string,
     isPublished: boolean
@@ -1110,6 +1195,8 @@ export function WorkspaceShell() {
     groupSectionId?: string
   ) {
     if (auth.role !== "admin") return;
+    const parentPage = pagesRef.current.find((p) => p.id === parentId);
+    const inheritedPublished = parentPage ? parentPage.is_published : isPublished;
     const defaultTitle = kind === "folder" ? "Sub-Folder Baru" : "Materi Baru";
     const cleanTitle = title.trim() || defaultTitle;
     const meta: Record<string, unknown> = {};
@@ -1137,7 +1224,7 @@ export function WorkspaceShell() {
               blocks: [],
             },
       position: pagesRef.current.length,
-      is_published: isPublished,
+      is_published: inheritedPublished,
       deleted_at: null,
     });
   }
@@ -1231,41 +1318,52 @@ export function WorkspaceShell() {
 
   async function handleRestoreBackupPages(restoredPages: WorkspacePage[]) {
     if (auth.role !== "admin") return;
-    await replaceCachedPages(restoredPages);
-    setPages(restoredPages);
-    if (supabaseReady) {
-      for (const item of restoredPages) {
-        const exists = pages.some((p) => p.id === item.id);
-        if (exists) {
-          await updateRemotePage(item.id, {
-            parent_id: item.parent_id,
-            title: item.title,
-            icon: item.icon,
-            cover_url: item.cover_url,
-            content_md: item.content_md,
-            blocks: item.blocks,
-            position: item.position,
-            is_published: item.is_published,
-            deleted_at: item.deleted_at,
-          });
-        } else {
-          await createRemotePage({
-            id: item.id,
-            parent_id: item.parent_id,
-            slug: item.slug,
-            title: item.title,
-            icon: item.icon,
-            cover_url: item.cover_url,
-            content_md: item.content_md,
-            blocks: item.blocks,
-            position: item.position,
-            is_published: item.is_published,
-            deleted_at: item.deleted_at,
-          });
+    setErrorMessage(null);
+    const existingIds = new Set(pagesRef.current.map((p) => p.id));
+    try {
+      await replaceCachedPages(restoredPages);
+      pagesRef.current = restoredPages;
+      setPages(restoredPages);
+      saveOfflinePagesSnapshot(restoredPages);
+      if (supabaseReady) {
+        for (const item of restoredPages) {
+          if (existingIds.has(item.id)) {
+            await updateRemotePage(item.id, {
+              parent_id: item.parent_id,
+              title: item.title,
+              icon: item.icon,
+              cover_url: item.cover_url,
+              content_md: item.content_md,
+              blocks: item.blocks,
+              position: item.position,
+              is_published: item.is_published,
+              deleted_at: item.deleted_at,
+            });
+          } else {
+            await createRemotePage({
+              id: item.id,
+              parent_id: item.parent_id,
+              slug: item.slug,
+              title: item.title,
+              icon: item.icon,
+              cover_url: item.cover_url,
+              content_md: item.content_md,
+              blocks: item.blocks,
+              position: item.position,
+              is_published: item.is_published,
+              deleted_at: item.deleted_at,
+            });
+          }
         }
       }
+      setSyncMessage(`Berhasil memulihkan ${restoredPages.length} halaman.`);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Sebagian halaman gagal dipulihkan ke Database."
+      );
     }
-    setSyncMessage(`Berhasil memulihkan ${restoredPages.length} halaman.`);
   }
 
   async function handleDuplicatePage(page: WorkspacePage) {
@@ -1275,6 +1373,13 @@ export function WorkspaceShell() {
         ? (await ensurePageContentLoaded(page.id)) ?? page
         : page;
     const title = `${source.title} (Salinan)`;
+    const existingMeta = !Array.isArray(source.blocks)
+      ? source.blocks?.meta
+      : undefined;
+    const clonedBlocks = serializeBlocksToDoc(
+      cloneBlocksWithFreshIds(parseBlocksFromPage(source)),
+      existingMeta ? { ...existingMeta } : undefined
+    );
     await persistAdminCreate({
       id: crypto.randomUUID(),
       parent_id: source.parent_id,
@@ -1283,7 +1388,7 @@ export function WorkspaceShell() {
       icon: source.icon,
       cover_url: source.cover_url,
       content_md: source.content_md,
-      blocks: source.blocks,
+      blocks: clonedBlocks,
       position: pagesRef.current.length,
       is_published: source.is_published,
       deleted_at: null,
@@ -1713,41 +1818,6 @@ export function WorkspaceShell() {
     );
   }
 
-  async function handleConvertStickyToNewPage(noteText: string) {
-    if (auth.role !== "admin" || isOffline) return;
-    const lines = noteText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const rawFirst = lines[0]?.replace(/^#+\s*/, "").slice(0, 80) || "Catatan Cepat";
-    const bodyLines = lines.length > 1 ? lines.slice(1) : lines;
-    const blocks: EditorBlock[] = bodyLines.map((line) => ({
-      id: crypto.randomUUID(),
-      type: "paragraph",
-      text: line,
-    }));
-    const parentId = activePage
-      ? activePageIsFolder
-        ? activePage.id
-        : activePage.parent_id
-      : null;
-    const isPublished = activePage ? activePage.is_published : homeTab === "public";
-    await persistAdminCreate({
-      id: crypto.randomUUID(),
-      parent_id: parentId,
-      slug: buildSlug(rawFirst),
-      title: rawFirst,
-      icon: "lucide:FileText",
-      cover_url: null,
-      content_md: bodyLines.join("\n\n"),
-      blocks: serializeBlocksToDoc(blocks),
-      position: pagesRef.current.length,
-      is_published: isPublished,
-      deleted_at: null,
-    });
-    setSyncMessage(`Catatan tempel dipindahkan ke halaman baru "${rawFirst}".`);
-  }
-
   const canvasFontClass =
     activeMark?.font_family === "serif"
       ? "font-editorial"
@@ -1793,7 +1863,9 @@ export function WorkspaceShell() {
   }, [navHistory, navigateToTarget]);
 
   const activePageHeadings: TocHeading[] = useMemo(() => {
-    if (!activePage || activePageIsFolder) return [];
+    if (!activePage || activePageIsFolder || activePage.content_loaded === false) {
+      return [];
+    }
     const blocks = parseBlocksFromPage(activePage);
     const out: TocHeading[] = [];
     let idx = 0;
@@ -1886,14 +1958,15 @@ export function WorkspaceShell() {
 
   return (
     <div className="flex min-h-dvh w-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {activePage && !activePageIsFolder && readingProgress > 0 && (
+      {activePage && !activePageIsFolder && (
         <div
           aria-hidden="true"
           className="print-hidden pointer-events-none fixed left-0 top-0 z-50 h-[2px] w-full bg-transparent"
         >
           <div
-            className="h-full bg-[var(--accent)] transition-[width] duration-75 ease-out"
-            style={{ width: `${readingProgress}%` }}
+            ref={readingBarRef}
+            className="h-full w-full origin-left bg-[var(--accent)] opacity-0 transition-opacity duration-150 will-change-transform"
+            style={{ transform: "scaleX(0)" }}
           />
         </div>
       )}
@@ -2093,15 +2166,7 @@ export function WorkspaceShell() {
             {auth.role === "admin" && activePage && (
               <button
                 type="button"
-                onClick={() =>
-                  void persistAdminPatch(
-                    activePage,
-                    { is_published: !activePage.is_published },
-                    activePage.is_published
-                      ? `"${activePage.title}" diubah ke Pribadi (Lokal).`
-                      : `"${activePage.title}" dipublikasikan ke Publik.`
-                  )
-                }
+                onClick={() => void handleTogglePublish(activePage)}
                 aria-pressed={activePage.is_published}
                 aria-label={
                   activePage.is_published
@@ -2138,7 +2203,7 @@ export function WorkspaceShell() {
               onClick={() => setCommandOpen(true)}
               aria-label="Cari cepat (Ctrl+K)"
               title="Cari cepat (Ctrl+K)"
-              className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
+              className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
             >
               <Search className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -2152,29 +2217,6 @@ export function WorkspaceShell() {
             >
               <Wrench className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span className="hidden sm:inline">Tools</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStickyOpen((prev) => !prev)}
-              aria-pressed={stickyOpen}
-              aria-label="Buka Catatan Tempel Cepat"
-              title="Catatan Tempel Cepat (Auto-save)"
-              className={`relative flex min-h-[32px] min-w-[32px] items-center justify-center rounded-[6px] transition-colors sm:min-h-[36px] sm:min-w-[36px] ${
-                stickyOpen
-                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <StickyNote className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-              {Boolean(
-                (activePage ? activeMark?.sticky_note : globalStickyNote)?.trim()
-              ) && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
-                />
-              )}
             </button>
 
             {auth.role === "admin" && (
@@ -2251,7 +2293,7 @@ export function WorkspaceShell() {
               disabled={syncing}
               title="Sinkronkan ulang catatan dari Supabase"
               aria-label="Sinkronkan catatan"
-              className="flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-[6px] px-1 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60 sm:min-h-[36px] sm:min-w-[36px] sm:px-2.5"
+              className="flex min-h-[34px] min-w-[34px] items-center justify-center gap-1.5 rounded-[6px] px-1 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60 sm:min-h-[36px] sm:min-w-[36px] sm:px-2.5"
             >
               <RefreshCw
                 className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${syncing ? "animate-spin" : ""}`}
@@ -2272,7 +2314,7 @@ export function WorkspaceShell() {
                   : "Aktifkan mode terang"
               }
               title={theme === "light" ? "Mode Gelap" : "Mode Terang"}
-              className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
+              className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
             >
               {theme === "light" ? (
                 <Moon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
@@ -2734,6 +2776,7 @@ export function WorkspaceShell() {
                 onEditMaterial={(mat) =>
                   setMaterialModal({ mode: "edit", page: mat })
                 }
+                onTogglePublish={(mat) => void handleTogglePublish(mat)}
                 onMoveMaterial={(groupItems, idx, dir) =>
                   void handleReorderMaterial(groupItems, idx, dir)
                 }
@@ -2853,15 +2896,7 @@ export function WorkspaceShell() {
               void handleReorderFolder(group, idx, dir)
             }
             onOpenIconPicker={setIconPickerPage}
-            onTogglePublish={(folder) =>
-              void persistAdminPatch(
-                folder,
-                { is_published: !folder.is_published },
-                folder.is_published
-                  ? `"${folder.title}" diubah ke Pribadi (Lokal).`
-                  : `"${folder.title}" dipublikasikan ke Publik.`
-              )
-            }
+            onTogglePublish={(folder) => void handleTogglePublish(folder)}
             onMoveToTrash={(folder) => void handleMoveToTrash(folder)}
           />
         )}
@@ -3015,32 +3050,6 @@ export function WorkspaceShell() {
           onEnsureFullPages={ensureAllPagesLoaded}
           onRestorePages={handleRestoreBackupPages}
           onClose={() => setBackupModalOpen(false)}
-        />
-      )}
-
-      {stickyOpen && (
-        <StickyNotePanel
-          open={stickyOpen}
-          storageKey={activePage ? activePage.id : "__home__"}
-          contextLabel={
-            activePage
-              ? `Catatan untuk: ${activePage.title}`
-              : "Catatan cepat global (Beranda)"
-          }
-          initialNote={
-            activePage ? activeMark?.sticky_note ?? "" : globalStickyNote
-          }
-          canConvertToPage={auth.role === "admin" && !isOffline}
-          onSaveNote={async (text) => {
-            if (activePage) {
-              await updateMark(activePage.id, { sticky_note: text });
-            } else {
-              setGlobalStickyNote(text);
-              await setDevicePreference("quick_sticky_note", text);
-            }
-          }}
-          onConvertToPage={handleConvertStickyToNewPage}
-          onClose={() => setStickyOpen(false)}
         />
       )}
 

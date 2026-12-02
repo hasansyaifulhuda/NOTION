@@ -103,6 +103,13 @@ export function IpTableBlockView({
   const [copied, setCopied] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const colPercents = livePercents ?? basePercents;
   const scaleConfig = resolveTableScale(block.tableScale);
   const scaleIdx = TABLE_SCALE_OPTIONS.findIndex((o) => o.value === scaleConfig.value);
@@ -286,7 +293,11 @@ export function IpTableBlockView({
     try {
       await navigator.clipboard?.writeText(md);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1500);
     } catch {
       // Ignore clipboard denials.
     }
@@ -652,6 +663,13 @@ export function DiffComparisonBlockView({
   };
 
   const [copiedSide, setCopiedSide] = useState<"wrong" | "right" | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   function updateDiff(patch: Partial<DiffComparisonData>) {
     onChange({ diffData: { ...data, ...patch } });
@@ -662,8 +680,10 @@ export function DiffComparisonBlockView({
     try {
       await navigator.clipboard?.writeText(code);
       setCopiedSide(side);
-      window.setTimeout(() => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
         setCopiedSide((prev) => (prev === side ? null : prev));
+        copyTimerRef.current = null;
       }, 1500);
     } catch {
       // Ignore clipboard denials.
@@ -876,6 +896,13 @@ export function DiagnosticChecklistBlockView({
   const steps: DiagnosticStepItem[] = block.diagnosticSteps ?? [];
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [copiedStepId, setCopiedStepId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -943,8 +970,10 @@ export function DiagnosticChecklistBlockView({
     try {
       await navigator.clipboard?.writeText(cmd);
       setCopiedStepId(stepId);
-      window.setTimeout(() => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
         setCopiedStepId((prev) => (prev === stepId ? null : prev));
+        copyTimerRef.current = null;
       }, 1400);
     } catch {
       // Ignore clipboard denials.

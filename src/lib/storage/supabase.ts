@@ -406,6 +406,46 @@ export async function updateRemotePage(
   }, signal);
 }
 
+export async function updateRemotePagesPublishState(
+  ids: string[],
+  isPublished: boolean
+): Promise<Array<Pick<WorkspacePage, "id" | "is_published" | "updated_at">>> {
+  if (ids.length === 0) return [];
+  const client = await requireAuthenticatedClient();
+  const results: Array<Pick<WorkspacePage, "id" | "is_published" | "updated_at">> = [];
+  const CHUNK_SIZE = 100;
+
+  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + CHUNK_SIZE);
+    const updatedRows = await withNetworkRetry(async () => {
+      const req = createTimeoutController();
+      try {
+        const { data, error } = await client
+          .from("pages")
+          .update({ is_published: isPublished })
+          .in("id", chunk)
+          .select("id, is_published, updated_at")
+          .abortSignal(req.signal);
+
+        if (error) {
+          if (req.timedOut()) {
+            throw new Error("Waktu pembaruan status visibilitas habis (timeout).");
+          }
+          throw new Error(`Gagal memperbarui visibilitas folder: ${error.message}`);
+        }
+        return (data ?? []) as Array<
+          Pick<WorkspacePage, "id" | "is_published" | "updated_at">
+        >;
+      } finally {
+        req.cleanup();
+      }
+    });
+    results.push(...updatedRows);
+  }
+
+  return results;
+}
+
 export async function deleteRemotePagePermanently(id: string): Promise<void> {
   const client = await requireAuthenticatedClient();
   await withNetworkRetry(async () => {

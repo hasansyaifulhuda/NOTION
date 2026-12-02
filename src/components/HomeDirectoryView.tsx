@@ -107,7 +107,7 @@ function FolderActionMenu({
         aria-expanded={open}
         aria-label={`Opsi folder ${folder.title}`}
         title="Opsi folder"
-        className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+        className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] sm:h-7 sm:w-7 sm:rounded-[5px]"
       >
         <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
       </button>
@@ -117,7 +117,7 @@ function FolderActionMenu({
           role="menu"
           aria-label={`Menu aksi ${folder.title}`}
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-0 top-8 z-40 w-52 max-w-[calc(100vw-2rem)] rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-xl"
+          className="absolute right-0 top-10 z-40 w-52 max-w-[calc(100vw-2rem)] rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5 shadow-xl sm:top-8"
         >
           <button
             type="button"
@@ -126,7 +126,7 @@ function FolderActionMenu({
               setOpen(false);
               onOpenIconPicker();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[34px]"
           >
             <Smile className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
             <span>Ubah Ikon</span>
@@ -139,7 +139,7 @@ function FolderActionMenu({
               setOpen(false);
               onTogglePublish();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[34px]"
           >
             {folder.is_published ? (
               <>
@@ -164,7 +164,7 @@ function FolderActionMenu({
               setOpen(false);
               onMoveUp();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 sm:min-h-[34px]"
           >
             <ArrowUp className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
             <span>Geser ke Atas</span>
@@ -178,7 +178,7 @@ function FolderActionMenu({
               setOpen(false);
               onMoveDown();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 sm:min-h-[34px]"
           >
             <ArrowDown className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
             <span>Geser ke Bawah</span>
@@ -193,7 +193,7 @@ function FolderActionMenu({
               setOpen(false);
               onMoveToTrash();
             }}
-            className="flex min-h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+            className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)] sm:min-h-[34px]"
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>Pindah ke Sampah</span>
@@ -233,7 +233,7 @@ const FolderRow = memo(function FolderRow({
 }) {
   return (
     <li className="group relative [&:has([aria-expanded='true'])]:z-30">
-      <div className="flex min-h-[48px] items-center justify-between gap-2.5 rounded-xl border border-black/10 bg-black/[0.015] px-3.5 py-2 transition-all duration-200 hover:border-black/20 hover:bg-black/[0.04] hover:shadow-[0_2px_12px_rgba(0,0,0,0.04)] active:scale-[0.99] active:bg-black/[0.06] dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-white/25 dark:hover:bg-white/[0.06] dark:hover:shadow-[0_0_15px_rgba(255,255,255,0.04)] dark:active:bg-white/[0.08]">
+      <div className="flex min-h-[48px] items-center justify-between gap-2.5 rounded-xl border border-black/10 bg-black/[0.015] px-3.5 py-2 transition-colors duration-200 hover:border-black/20 hover:bg-black/[0.04] hover:shadow-[0_2px_12px_rgba(0,0,0,0.04)] active:bg-black/[0.06] dark:border-white/10 dark:bg-white/[0.02] dark:hover:border-white/25 dark:hover:bg-white/[0.06] dark:hover:shadow-[0_0_15px_rgba(255,255,255,0.04)] dark:active:bg-white/[0.08]">
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
           <button
             type="button"

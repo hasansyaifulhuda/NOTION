@@ -48,7 +48,6 @@ export function createDefaultPageMark(pageId: string): PageMark {
     is_pinned: false,
     is_locked: false,
     read_status: "none",
-    sticky_note: "",
     local_highlights: [],
     font_family: "sans",
     font_size: "md",
@@ -70,7 +69,6 @@ function normalizePageMark(raw: Partial<PageMark> & { page_id: string }): PageMa
       raw.read_status === "reading" || raw.read_status === "done"
         ? raw.read_status
         : "none",
-    sticky_note: typeof raw.sticky_note === "string" ? raw.sticky_note : "",
     local_highlights: Array.isArray(raw.local_highlights)
       ? raw.local_highlights
       : [],
@@ -233,6 +231,17 @@ export async function upsertCachedPage(page: WorkspacePage): Promise<void> {
   if (!db) return;
   try {
     await db.pages.put(page);
+  } catch {
+    // Ignore IndexedDB quota or private-browsing failures.
+  }
+}
+
+export async function upsertCachedPages(pages: WorkspacePage[]): Promise<void> {
+  if (pages.length === 0) return;
+  const db = getDb();
+  if (!db) return;
+  try {
+    await db.pages.bulkPut(pages);
   } catch {
     // Ignore IndexedDB quota or private-browsing failures.
   }

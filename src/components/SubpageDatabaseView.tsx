@@ -242,7 +242,7 @@ export function SubpageDatabaseView({
                 <button
                   type="button"
                   onClick={() => onSelectPage(item.id)}
-                  title={item.content_md.trim().slice(0, 140) || item.title}
+                  title={(item.content_md ?? "").trim().slice(0, 140) || item.title}
                   className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left text-sm text-[var(--text-primary)]"
                 >
                   <PageIcon icon={item.icon} />

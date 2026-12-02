@@ -73,6 +73,7 @@ import {
   LabStepBlockView,
   MultiPlatformConfigBlockView,
 } from "@/components/editor/NetworkBlocks";
+import { MikrotikBlockView } from "@/components/editor/MikrotikBlockView";
 import {
   BookmarkBlockView,
   CodeBlockView,
@@ -301,6 +302,15 @@ export function BlockEditor({
   const appendImagesTargetRef = useRef<{ blockId: string; maxAdd: number } | null>(null);
   const replaceImageItemRef = useRef<{ blockId: string; itemId: string } | null>(null);
   const insertAfterBlockIdRef = useRef<string | null>(null);
+  const guestFeedbackTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (guestFeedbackTimerRef.current !== null) {
+        window.clearTimeout(guestFeedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const [blocks, setBlocks] = useState<EditorBlock[]>(() => parseBlocksFromPage(page));
   const hydrationRef = useRef<{ id: string; contentLoaded: boolean | undefined }>({
@@ -990,6 +1000,15 @@ export function BlockEditor({
         ...s,
         id: crypto.randomUUID(),
       })),
+      mikrotikData: source.mikrotikData
+        ? {
+            ...source.mikrotikData,
+            params: source.mikrotikData.params.map((p) => ({
+              ...p,
+              id: crypto.randomUUID(),
+            })),
+          }
+        : undefined,
     };
     const next = [...blocks.slice(0, index + 1), copy, ...blocks.slice(index + 1)];
     commitBlocks(next);
@@ -1199,7 +1218,7 @@ export function BlockEditor({
       {blocks.length === 0 ? (
         <div className="py-12 text-center">
           <p className="text-sm text-[var(--text-secondary)]">
-            No materi yet
+            Belum ada blok materi di halaman ini.
           </p>
           {isAdmin && onOpenAiPaste && (
             <div className="print-hidden mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -1223,7 +1242,7 @@ export function BlockEditor({
           )}
         </div>
       ) : (
-        <div className="space-y-4 pt-7">
+        <div className="space-y-4 pt-10 sm:pt-7">
           {(() => {
             const toggleBlocks = blocks.filter((b) => b.type === "toggle");
             if (toggleBlocks.length <= 1) return null;
@@ -1317,7 +1336,7 @@ export function BlockEditor({
                     }
                     role="toolbar"
                     aria-label="Kontrol blok"
-                    className={`absolute -top-7 right-0 z-30 inline-flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity before:absolute before:-bottom-2 before:inset-x-0 before:h-2 before:content-[''] ${
+                    className={`absolute -top-9 right-0 z-30 inline-flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity before:absolute before:-bottom-2 before:inset-x-0 before:h-2 before:content-[''] sm:-top-7 ${
                       isEditing ||
                       insertMenuBlockId === block.id ||
                       autoLayoutBlockId === block.id
@@ -1360,7 +1379,7 @@ export function BlockEditor({
                       onClick={() => moveBlock(index, "up")}
                       aria-label="Geser ke atas"
                       title="Geser ke atas"
-                      className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                      className="flex h-8 w-8 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 sm:h-6 sm:w-6"
                     >
                       <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     </button>
@@ -1371,7 +1390,7 @@ export function BlockEditor({
                       onClick={() => moveBlock(index, "down")}
                       aria-label="Geser ke bawah"
                       title="Geser ke bawah"
-                      className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                      className="flex h-8 w-8 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 sm:h-6 sm:w-6"
                     >
                       <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     </button>
@@ -1381,7 +1400,7 @@ export function BlockEditor({
                       onClick={() => duplicateBlock(index)}
                       aria-label="Duplikat blok"
                       title="Duplikat blok"
-                      className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      className="flex h-8 w-8 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:h-6 sm:w-6"
                     >
                       <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     </button>
@@ -1397,7 +1416,7 @@ export function BlockEditor({
                       aria-label="Sisipkan blok di bawah"
                       aria-expanded={insertMenuBlockId === block.id}
                       title="Sisipkan blok di bawah"
-                      className={`flex h-6 w-6 items-center justify-center rounded-[4px] transition-colors ${
+                      className={`flex h-8 w-8 items-center justify-center rounded-[4px] transition-colors sm:h-6 sm:w-6 ${
                         insertMenuBlockId === block.id
                           ? "bg-[var(--accent)] text-[var(--accent-contrast)]"
                           : "text-[var(--accent)] hover:bg-[var(--bg-hover)]"
@@ -1411,7 +1430,7 @@ export function BlockEditor({
                       onClick={() => deleteBlock(index)}
                       aria-label="Hapus blok"
                       title="Hapus blok"
-                      className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
+                      className="flex h-8 w-8 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] sm:h-6 sm:w-6"
                     >
                       <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     </button>
@@ -1996,6 +2015,14 @@ export function BlockEditor({
                     />
                   ))}
 
+                {block.type === "mikrotikWinbox" && (
+                  <MikrotikBlockView
+                    block={block}
+                    isAdmin={isAdmin}
+                    onChange={(patch) => updateBlock(block.id, patch)}
+                  />
+                )}
+
                 {block.type === "multiPlatformConfig" && (
                   <MultiPlatformConfigBlockView
                     block={block}
@@ -2342,12 +2369,20 @@ export function BlockEditor({
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              void onSaveHighlight(guestSelection.text).then(() => {
-                setGuestSelection((prev) => ({ ...prev, savedFeedback: true }));
-                window.setTimeout(() => {
-                  setGuestSelection((prev) => ({ ...prev, open: false }));
-                }, 900);
-              });
+              void onSaveHighlight(guestSelection.text)
+                .then(() => {
+                  setGuestSelection((prev) => ({ ...prev, savedFeedback: true }));
+                  if (guestFeedbackTimerRef.current !== null) {
+                    window.clearTimeout(guestFeedbackTimerRef.current);
+                  }
+                  guestFeedbackTimerRef.current = window.setTimeout(() => {
+                    setGuestSelection((prev) => ({ ...prev, open: false }));
+                    guestFeedbackTimerRef.current = null;
+                  }, 900);
+                })
+                .catch(() => {
+                  // Ignore local IndexedDB write failures.
+                });
             }}
             className="flex min-h-[38px] items-center gap-2 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] shadow-lg hover:bg-[var(--bg-hover)]"
           >

@@ -465,6 +465,30 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       linux: typeof rawPlat.linux === "string" ? rawPlat.linux : "",
     };
   }
+  if (block.type === "mikrotikWinbox") {
+    const rawMk =
+      block.mikrotikData && typeof block.mikrotikData === "object"
+        ? (block.mikrotikData as unknown as Record<string, unknown>)
+        : {};
+    const rawParams = Array.isArray(rawMk.params) ? rawMk.params : [];
+    block.mikrotikData = {
+      title: typeof rawMk.title === "string" ? rawMk.title : "",
+      winboxPath: typeof rawMk.winboxPath === "string" ? rawMk.winboxPath : "",
+      params: rawParams
+        .filter((row) => row && typeof row === "object")
+        .map((row) => {
+          const rec = row as Record<string, unknown>;
+          const rawTab = typeof rec.tab === "string" ? rec.tab.trim() : "";
+          return {
+            id: typeof rec.id === "string" && rec.id ? rec.id : crypto.randomUUID(),
+            field: typeof rec.field === "string" ? rec.field : "",
+            value: typeof rec.value === "string" ? rec.value : "",
+            ...(rawTab ? { tab: rawTab } : {}),
+          };
+        }),
+      cliCommand: typeof rawMk.cliCommand === "string" ? rawMk.cliCommand : "",
+    };
+  }
   if (block.type === "bookmark") {
     if (typeof block.url === "string" && block.url.trim()) {
       const safeUrl = normalizeAndSanitizeUrl(block.url);

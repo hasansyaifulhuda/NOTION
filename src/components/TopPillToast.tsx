@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, RotateCcw, Trash2 } from "lucide-react";
 
 interface TopPillToastProps {
@@ -26,6 +26,15 @@ export function TopPillToast({ message, onDismiss }: TopPillToastProps) {
   const [renderedMessage, setRenderedMessage] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
   const [progressKey, setProgressKey] = useState(0);
+  const manualDismissTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (manualDismissTimerRef.current !== null) {
+        window.clearTimeout(manualDismissTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!message) {
@@ -66,7 +75,13 @@ export function TopPillToast({ message, onDismiss }: TopPillToastProps) {
         type="button"
         onClick={() => {
           setVisible(false);
-          window.setTimeout(onDismiss, 220);
+          if (manualDismissTimerRef.current !== null) {
+            window.clearTimeout(manualDismissTimerRef.current);
+          }
+          manualDismissTimerRef.current = window.setTimeout(() => {
+            manualDismissTimerRef.current = null;
+            onDismiss();
+          }, 220);
         }}
         style={{
           transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)",

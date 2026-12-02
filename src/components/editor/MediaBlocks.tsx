@@ -345,6 +345,15 @@ export function AsciiSymbolBlockView({
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedSymbolIdx, setCopiedSymbolIdx] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const copyAllTimerRef = useRef<number | null>(null);
+  const copySymTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyAllTimerRef.current !== null) window.clearTimeout(copyAllTimerRef.current);
+      if (copySymTimerRef.current !== null) window.clearTimeout(copySymTimerRef.current);
+    };
+  }, []);
 
   function updateAscii(patch: Partial<AsciiArtData>) {
     onChange({ asciiData: { ...data, ...patch } });
@@ -371,7 +380,11 @@ export function AsciiSymbolBlockView({
     try {
       await navigator.clipboard?.writeText(data.content);
       setCopiedAll(true);
-      window.setTimeout(() => setCopiedAll(false), 1500);
+      if (copyAllTimerRef.current !== null) window.clearTimeout(copyAllTimerRef.current);
+      copyAllTimerRef.current = window.setTimeout(() => {
+        setCopiedAll(false);
+        copyAllTimerRef.current = null;
+      }, 1500);
     } catch {
       // Ignore clipboard denials.
     }
@@ -381,8 +394,10 @@ export function AsciiSymbolBlockView({
     try {
       await navigator.clipboard?.writeText(value);
       setCopiedSymbolIdx(idx);
-      window.setTimeout(() => {
+      if (copySymTimerRef.current !== null) window.clearTimeout(copySymTimerRef.current);
+      copySymTimerRef.current = window.setTimeout(() => {
         setCopiedSymbolIdx((prev) => (prev === idx ? null : prev));
+        copySymTimerRef.current = null;
       }, 1400);
     } catch {
       // Ignore clipboard denials.
@@ -657,6 +672,13 @@ export function MermaidBlockView({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const codeText = block.code ?? "";
   const displayTitle = block.title?.trim() || "Diagram Mermaid";
@@ -712,7 +734,11 @@ export function MermaidBlockView({
     try {
       await navigator.clipboard?.writeText(codeText);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1500);
     } catch {
       // Ignore clipboard denials.
     }
