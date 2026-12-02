@@ -28,3 +28,13 @@ npm-debug.log*
 .DS_Store
 *.tsbuildinfo
 next-env.d.ts
+key.json
+
+key.json
+OUTH.json
+
+key.json
+OUTH.json
+CONSOLE.TXT
+*.sh
+CLOUDNOTE_AI_PROMPT.txt

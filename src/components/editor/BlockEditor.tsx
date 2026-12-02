@@ -303,6 +303,22 @@ export function BlockEditor({
   const insertAfterBlockIdRef = useRef<string | null>(null);
 
   const [blocks, setBlocks] = useState<EditorBlock[]>(() => parseBlocksFromPage(page));
+  const hydrationRef = useRef<{ id: string; contentLoaded: boolean | undefined }>({
+    id: page.id,
+    contentLoaded: page.content_loaded,
+  });
+
+  useEffect(() => {
+    const prev = hydrationRef.current;
+    const idChanged = prev.id !== page.id;
+    const justHydrated =
+      prev.contentLoaded === false && page.content_loaded !== false;
+    hydrationRef.current = { id: page.id, contentLoaded: page.content_loaded };
+    if (idChanged || justHydrated) {
+      setBlocks(parseBlocksFromPage(page));
+      setEditingBlockId(null);
+    }
+  }, [page]);
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [insertMenuBlockId, setInsertMenuBlockId] = useState<string | null>(null);
   const [autoLayoutBlockId, setAutoLayoutBlockId] = useState<string | null>(null);
@@ -1207,7 +1223,7 @@ export function BlockEditor({
           )}
         </div>
       ) : (
-        <div className="space-y-3.5 pt-2">
+        <div className="space-y-4 pt-7">
           {(() => {
             const toggleBlocks = blocks.filter((b) => b.type === "toggle");
             if (toggleBlocks.length <= 1) return null;
@@ -1301,20 +1317,20 @@ export function BlockEditor({
                     }
                     role="toolbar"
                     aria-label="Kontrol blok"
-                    className={`absolute -top-7 right-0 z-20 inline-flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity ${
+                    className={`absolute -top-7 right-0 z-30 inline-flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity before:absolute before:-bottom-2 before:inset-x-0 before:h-2 before:content-[''] ${
                       isEditing ||
                       insertMenuBlockId === block.id ||
                       autoLayoutBlockId === block.id
-                        ? "opacity-100"
-                        : "opacity-0 group-hover/block:opacity-100 group-focus-within/block:opacity-100"
+                        ? "pointer-events-auto opacity-100"
+                        : "pointer-events-none opacity-0 group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100"
                     }`}
                   >
                     {(block.type === "table" || block.type === "ipTable") && (
                       <>
                         <button
                           type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
                             setInsertMenuBlockId(null);
                             setAutoLayoutBlockId((prev) =>
                               prev === block.id ? null : block.id
@@ -1340,10 +1356,8 @@ export function BlockEditor({
                     <button
                       type="button"
                       disabled={index === 0}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        moveBlock(index, "up");
-                      }}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => moveBlock(index, "up")}
                       aria-label="Geser ke atas"
                       title="Geser ke atas"
                       className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
@@ -1353,10 +1367,8 @@ export function BlockEditor({
                     <button
                       type="button"
                       disabled={index === blocks.length - 1}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        moveBlock(index, "down");
-                      }}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => moveBlock(index, "down")}
                       aria-label="Geser ke bawah"
                       title="Geser ke bawah"
                       className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
@@ -1365,10 +1377,8 @@ export function BlockEditor({
                     </button>
                     <button
                       type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        duplicateBlock(index);
-                      }}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => duplicateBlock(index)}
                       aria-label="Duplikat blok"
                       title="Duplikat blok"
                       className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -1377,8 +1387,8 @@ export function BlockEditor({
                     </button>
                     <button
                       type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
                         setAutoLayoutBlockId(null);
                         setInsertMenuBlockId((prev) =>
                           prev === block.id ? null : block.id
@@ -1397,10 +1407,8 @@ export function BlockEditor({
                     </button>
                     <button
                       type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        deleteBlock(index);
-                      }}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => deleteBlock(index)}
                       aria-label="Hapus blok"
                       title="Hapus blok"
                       className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
@@ -1413,10 +1421,8 @@ export function BlockEditor({
                         <>
                           <div
                             aria-hidden="true"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setAutoLayoutBlockId(null);
-                            }}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => setAutoLayoutBlockId(null)}
                             className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] sm:hidden"
                           />
                           <div
@@ -1431,10 +1437,8 @@ export function BlockEditor({
                               </span>
                               <button
                                 type="button"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  setAutoLayoutBlockId(null);
-                                }}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => setAutoLayoutBlockId(null)}
                                 aria-label="Tutup menu sesuaikan otomatis"
                                 className="flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                               >
@@ -1469,10 +1473,8 @@ export function BlockEditor({
                                     <button
                                       type="button"
                                       role="menuitem"
-                                      onMouseDown={(e) => {
-                                        e.preventDefault();
-                                        applySmartTableLayout(block, preset);
-                                      }}
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => applySmartTableLayout(block, preset)}
                                       className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] sm:min-h-[38px] sm:py-1.5 ${
                                         isActive
                                           ? "bg-[var(--bg-active)]/70 ring-1 ring-[var(--accent)]/40"
@@ -1510,10 +1512,8 @@ export function BlockEditor({
                       <>
                         <div
                           aria-hidden="true"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            setInsertMenuBlockId(null);
-                          }}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setInsertMenuBlockId(null)}
                           className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] sm:hidden"
                         />
                         <div
@@ -1527,10 +1527,8 @@ export function BlockEditor({
                             </p>
                             <button
                               type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                setInsertMenuBlockId(null);
-                              }}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => setInsertMenuBlockId(null)}
                               aria-label="Tutup menu sisipkan blok"
                               className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] sm:hidden"
                             >
@@ -1542,8 +1540,8 @@ export function BlockEditor({
                               <button
                                 type="button"
                                 role="menuitem"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
                                   setInsertMenuBlockId(null);
                                   onOpenAiPaste(block.id);
                                 }}
@@ -1577,10 +1575,10 @@ export function BlockEditor({
                                         <button
                                           type="button"
                                           role="menuitem"
-                                          onMouseDown={(e) => {
-                                            e.preventDefault();
-                                            insertBlockFromCatalog(item.id, block.id);
-                                          }}
+                                          onMouseDown={(e) => e.preventDefault()}
+                                          onClick={() =>
+                                            insertBlockFromCatalog(item.id, block.id)
+                                          }
                                           className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:min-h-[34px] sm:py-1"
                                         >
                                           <Icon
@@ -2147,10 +2145,8 @@ export function BlockEditor({
                     type="button"
                     role="option"
                     aria-selected={idx === mentionMenu.selectedIndex}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      insertWikiMention(cand);
-                    }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertWikiMention(cand)}
                     className={`flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left text-xs transition-colors ${
                       idx === mentionMenu.selectedIndex
                         ? "bg-[var(--bg-active)] font-medium text-[var(--accent)]"
@@ -2177,10 +2173,8 @@ export function BlockEditor({
         >
           <button
             type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              applySelectionWrap("**", "**");
-            }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applySelectionWrap("**", "**")}
             aria-label="Tebal"
             title="Tebal"
             className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -2189,10 +2183,8 @@ export function BlockEditor({
           </button>
           <button
             type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              applySelectionWrap("*", "*");
-            }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applySelectionWrap("*", "*")}
             aria-label="Miring"
             title="Miring"
             className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -2201,10 +2193,8 @@ export function BlockEditor({
           </button>
           <button
             type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              applySelectionWrap("__", "__");
-            }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applySelectionWrap("__", "__")}
             aria-label="Garis Bawah"
             title="Garis Bawah"
             className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -2213,10 +2203,8 @@ export function BlockEditor({
           </button>
           <button
             type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              applySelectionWrap("~~", "~~");
-            }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applySelectionWrap("~~", "~~")}
             aria-label="Coret"
             title="Coret"
             className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -2225,10 +2213,8 @@ export function BlockEditor({
           </button>
           <button
             type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              applySelectionWrap("`", "`");
-            }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applySelectionWrap("`", "`")}
             aria-label="Kode Sebaris"
             title="Kode Sebaris"
             className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -2237,10 +2223,8 @@ export function BlockEditor({
           </button>
           <button
             type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              applySelectionSuperscript();
-            }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applySelectionSuperscript()}
             aria-label="Pangkat (Superscript)"
             title="Pangkat / Superscript (Ctrl+.)"
             className="flex h-8 w-8 items-center justify-center rounded-[5px] text-xs font-semibold leading-none text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -2253,8 +2237,8 @@ export function BlockEditor({
           <div className="relative">
             <button
               type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
                 setSelectionToolbar((prev) => ({
                   ...prev,
                   colorMenuOpen: !prev.colorMenuOpen,
@@ -2282,10 +2266,8 @@ export function BlockEditor({
                     role="menuitem"
                     title={swatch.label}
                     aria-label={`Warna ${swatch.label}`}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      applySelectionColor(swatch.value);
-                    }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => applySelectionColor(swatch.value)}
                     className="flex h-7 w-7 flex-col items-center justify-center rounded-[5px] border border-[var(--border-subtle)] text-xs font-semibold leading-none hover:bg-[var(--bg-hover)]"
                     style={{ color: swatch.value ?? "var(--text-primary)" }}
                   >
@@ -2302,8 +2284,8 @@ export function BlockEditor({
 
           <button
             type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
               setSelectionToolbar((prev) => ({
                 ...prev,
                 colorMenuOpen: false,
@@ -2358,8 +2340,8 @@ export function BlockEditor({
         >
           <button
             type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
               void onSaveHighlight(guestSelection.text).then(() => {
                 setGuestSelection((prev) => ({ ...prev, savedFeedback: true }));
                 window.setTimeout(() => {

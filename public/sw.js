@@ -1,6 +1,5 @@
-const CACHE_NAME = "cloudnote-cache-v2";
+const CACHE_NAME = "cloudnote-cache-v3";
 const PRECACHE_URLS = [
-  "/",
   "/manifest.json",
   "/icon.svg",
   "/icon-192.png",
@@ -45,13 +44,13 @@ self.addEventListener("fetch", (event) => {
   const isHtmlDocument =
     request.mode === "navigate" || acceptHeader.includes("text/html");
 
-  // Network-First strategy: HTML documents bypass stale HTTP cache so Vercel deployments appear immediately.
-  const networkFetch = isHtmlDocument
-    ? fetch(new Request(request, { cache: "no-cache" }))
-    : fetch(request);
+  // Never cache or fallback-serve HTML documents or sw.js so deploys never serve stale chunk hashes.
+  if (isHtmlDocument || url.pathname === "/sw.js") {
+    return;
+  }
 
   event.respondWith(
-    networkFetch
+    fetch(request)
       .then((response) => {
         if (response && response.status === 200 && response.type === "basic") {
           const clone = response.clone();
@@ -62,10 +61,6 @@ self.addEventListener("fetch", (event) => {
       .catch(async () => {
         const cached = await caches.match(request);
         if (cached) return cached;
-        if (isHtmlDocument) {
-          const fallback = await caches.match("/");
-          if (fallback) return fallback;
-        }
         return new Response("Offline", {
           status: 503,
           statusText: "Offline",

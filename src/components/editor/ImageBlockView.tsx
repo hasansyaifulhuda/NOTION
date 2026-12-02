@@ -712,10 +712,10 @@ export function ImageBlockView({
           role="toolbar"
           aria-label="Kontrol blok gambar"
           onClick={(e) => e.stopPropagation()}
-          className={`mb-2 flex w-full flex-wrap items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-2 py-1.5 text-[11px] shadow-sm backdrop-blur-sm transition-opacity ${
+          className={`mb-2.5 flex w-full flex-wrap items-center gap-1.5 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-2.5 py-2 text-[11px] shadow-md backdrop-blur-sm transition-opacity ${
             selected || urlInputOpen
-              ? "opacity-100"
-              : "opacity-0 group-hover/imgblock:opacity-100 focus-within:opacity-100"
+              ? "pointer-events-auto opacity-100"
+              : "pointer-events-none opacity-0 group-hover/imgblock:pointer-events-auto group-hover/imgblock:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
           }`}
         >
           {remainingSlots > 0 && (

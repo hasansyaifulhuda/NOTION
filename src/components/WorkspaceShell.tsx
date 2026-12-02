@@ -1,7 +1,15 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   AlertCircle,
   ArrowUp,
@@ -57,6 +65,7 @@ import {
   fetchRemotePageContent,
   fetchRemotePages,
   fetchRemotePageSummaries,
+  getSupabaseClient,
   isSupabaseConfigured,
   updateRemotePage,
 } from "@/lib/storage/supabase";
@@ -106,6 +115,62 @@ import { PageDisplayMenu } from "@/components/PageDisplayMenu";
 import { PageIcon } from "@/components/PageIcon";
 import { PageProperties } from "@/components/PageProperties";
 import { TopPillToast } from "@/components/TopPillToast";
+
+const CHUNK_RELOAD_KEY = "cloudnote_chunk_reload_at";
+
+function isChunkLoadError(error: Error): boolean {
+  return (
+    error.name === "ChunkLoadError" ||
+    /loading chunk|chunkloaderror|failed to fetch dynamically imported module/i.test(
+      error.message
+    )
+  );
+}
+
+class ChunkErrorBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error): void {
+    if (typeof window === "undefined" || !isChunkLoadError(error)) return;
+    try {
+      const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
+      if (Date.now() - last > 15_000) {
+        window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+        window.location.reload();
+      }
+    } catch {
+      // sessionStorage may be blocked in strict privacy contexts.
+    }
+  }
+
+  render(): ReactNode {
+    if (this.state.failed) {
+      return (
+        <div
+          role="alert"
+          className="my-4 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--text-primary)]"
+        >
+          <span>Versi aplikasi diperbarui atau modul gagal dimuat.</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+          >
+            Muat Ulang
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const BlockEditor = dynamic(
   () => import("@/components/editor/BlockEditor").then((m) => m.BlockEditor),
@@ -245,6 +310,7 @@ export function WorkspaceShell() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [loadingContentPageId, setLoadingContentPageId] = useState<string | null>(null);
+  const [failedContentPageId, setFailedContentPageId] = useState<string | null>(null);
   const [readingProgress, setReadingProgress] = useState(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
@@ -334,41 +400,46 @@ export function WorkspaceShell() {
         !isSupabaseConfigured() ||
         (typeof navigator !== "undefined" && !navigator.onLine)
       ) {
+        setFailedContentPageId(pageId);
         return current;
       }
 
       const existingPromise = inFlightContentFetchesRef.current.get(pageId);
       if (existingPromise) return existingPromise;
 
+      setFailedContentPageId((prev) => (prev === pageId ? null : prev));
       setLoadingContentPageId(pageId);
       const task = (async () => {
         try {
           const payload = await fetchRemotePageContent(pageId);
-          if (!payload) return current;
-          let hydratedPage: WorkspacePage | null = null;
+          if (!payload) {
+            setFailedContentPageId(pageId);
+            return current;
+          }
+          const latest =
+            pagesRef.current.find((item) => item.id === pageId) ?? current;
+          const hydratedPage: WorkspacePage = {
+            ...latest,
+            content_md: payload.content_md,
+            blocks: payload.blocks,
+            updated_at: payload.updated_at,
+            content_loaded: true,
+          };
           setPages((prev) => {
-            const next = prev.map((item) => {
-              if (item.id !== pageId) return item;
-              hydratedPage = {
-                ...item,
-                content_md: payload.content_md,
-                blocks: payload.blocks,
-                updated_at: payload.updated_at,
-                content_loaded: true,
-              };
-              return hydratedPage;
-            });
+            const next = prev.map((item) =>
+              item.id === pageId ? hydratedPage : item
+            );
             saveOfflinePagesSnapshot(next);
             return next;
           });
-          if (hydratedPage) {
-            await upsertCachedPage(hydratedPage);
-            setSidePeekPage((prev) =>
-              prev && prev.id === pageId ? hydratedPage : prev
-            );
-          }
-          return hydratedPage ?? current;
+          await upsertCachedPage(hydratedPage);
+          setSidePeekPage((prev) =>
+            prev && prev.id === pageId ? hydratedPage : prev
+          );
+          setFailedContentPageId((prev) => (prev === pageId ? null : prev));
+          return hydratedPage;
         } catch (error) {
+          setFailedContentPageId(pageId);
           setErrorMessage(
             error instanceof Error
               ? error.message
@@ -598,6 +669,23 @@ export function WorkspaceShell() {
       window.removeEventListener("focus", maybeCrossDeviceSync);
       document.removeEventListener("visibilitychange", maybeCrossDeviceSync);
     };
+  }, [syncFromSupabase]);
+
+  // Downgrade UI immediately to Guest when Supabase session expires or signs out.
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((event, session) => {
+      if ((event === "SIGNED_OUT" || !session) && authRoleRef.current === "admin") {
+        setAuth(GUEST_STATE);
+        setHomeTab("public");
+        setSyncMessage("Sesi Admin berakhir. Kembali ke Mode Baca.");
+        void syncFromSupabase(false, true);
+      }
+    });
+    return () => subscription.unsubscribe();
   }, [syncFromSupabase]);
 
   // Reading progress bar (2px top) and smooth floating Scroll-to-Top button.
@@ -874,6 +962,7 @@ export function WorkspaceShell() {
 
   async function handleLogout() {
     await flushPendingCloudSync();
+    authRoleRef.current = "guest";
     await signOutAdmin();
     setAuth(GUEST_STATE);
     setHomeTab("public");
@@ -1181,18 +1270,22 @@ export function WorkspaceShell() {
 
   async function handleDuplicatePage(page: WorkspacePage) {
     if (auth.role !== "admin") return;
-    const title = `${page.title} (Salinan)`;
+    const source =
+      page.content_loaded === false
+        ? (await ensurePageContentLoaded(page.id)) ?? page
+        : page;
+    const title = `${source.title} (Salinan)`;
     await persistAdminCreate({
       id: crypto.randomUUID(),
-      parent_id: page.parent_id,
+      parent_id: source.parent_id,
       slug: buildSlug(title),
       title,
-      icon: page.icon,
-      cover_url: page.cover_url,
-      content_md: page.content_md,
-      blocks: page.blocks,
-      position: pages.length,
-      is_published: page.is_published,
+      icon: source.icon,
+      cover_url: source.cover_url,
+      content_md: source.content_md,
+      blocks: source.blocks,
+      position: pagesRef.current.length,
+      is_published: source.is_published,
       deleted_at: null,
     });
   }
@@ -1549,23 +1642,33 @@ export function WorkspaceShell() {
   const handleSaveEditorContent = useCallback(
     (pageId: string, json: TiptapDocument, plainText: string) => {
       const now = new Date().toISOString();
-      let mergedDoc: TiptapDocument = json;
-      setPages((prev) => {
-        const next = prev.map((item) => {
-          if (item.id !== pageId) return item;
-          const existingMeta = !Array.isArray(item.blocks)
-            ? item.blocks?.meta
-            : undefined;
-          mergedDoc = existingMeta ? { ...json, meta: existingMeta } : json;
-          const nextPage: WorkspacePage = {
-            ...item,
-            blocks: mergedDoc,
-            content_md: plainText,
-            updated_at: now,
-          };
-          void upsertCachedPage(nextPage);
-          return nextPage;
+      const existing = pagesRef.current.find((item) => item.id === pageId);
+      const existingMeta =
+        existing && !Array.isArray(existing.blocks)
+          ? existing.blocks?.meta
+          : undefined;
+      const mergedDoc: TiptapDocument = existingMeta
+        ? { ...json, meta: existingMeta }
+        : json;
+      if (existing) {
+        void upsertCachedPage({
+          ...existing,
+          blocks: mergedDoc,
+          content_md: plainText,
+          updated_at: now,
         });
+      }
+      setPages((prev) => {
+        const next = prev.map((item) =>
+          item.id === pageId
+            ? {
+                ...item,
+                blocks: mergedDoc,
+                content_md: plainText,
+                updated_at: now,
+              }
+            : item
+        );
         saveOfflinePagesSnapshot(next);
         return next;
       });
@@ -2244,12 +2347,18 @@ export function WorkspaceShell() {
               onExportMarkdown={
                 activePage
                   ? () => {
-                      const md = blocksToMarkdown(
-                        activePage.title,
-                        parseBlocksFromPage(activePage)
-                      );
-                      downloadTextFile(`${activePage.slug}.md`, md, "text/markdown");
-                      setSyncMessage(`"${activePage.title}" diekspor ke Markdown.`);
+                      void (async () => {
+                        const source =
+                          activePage.content_loaded === false
+                            ? (await ensurePageContentLoaded(activePage.id)) ?? activePage
+                            : activePage;
+                        const md = blocksToMarkdown(
+                          source.title,
+                          parseBlocksFromPage(source)
+                        );
+                        downloadTextFile(`${source.slug}.md`, md, "text/markdown");
+                        setSyncMessage(`"${source.title}" diekspor ke Markdown.`);
+                      })();
                     }
                   : undefined
               }
@@ -2640,64 +2749,82 @@ export function WorkspaceShell() {
             ) : (
               <>
                 <div className="mt-6">
-                  {activePage.content_loaded === false &&
-                  loadingContentPageId === activePage.id ? (
-                    <div
-                      role="status"
-                      aria-label="Memuat isi catatan"
-                      className="space-y-3 py-4"
-                    >
-                      <div className="shanz-skeleton h-5 w-2/3 rounded-[6px]" />
-                      <div className="shanz-skeleton h-4 w-full rounded-[6px]" />
-                      <div className="shanz-skeleton h-4 w-5/6 rounded-[6px]" />
-                      <div className="shanz-skeleton h-28 w-full rounded-[8px]" />
-                    </div>
+                  {activePage.content_loaded === false ? (
+                    failedContentPageId === activePage.id &&
+                    loadingContentPageId !== activePage.id ? (
+                      <div
+                        role="alert"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--text-primary)]"
+                      >
+                        <span>Gagal memuat isi catatan. Periksa koneksi lalu coba lagi.</span>
+                        <button
+                          type="button"
+                          onClick={() => void ensurePageContentLoaded(activePage.id)}
+                          className="rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+                        >
+                          Coba Lagi
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        role="status"
+                        aria-label="Memuat isi catatan"
+                        className="space-y-3 py-4"
+                      >
+                        <div className="shanz-skeleton h-5 w-2/3 rounded-[6px]" />
+                        <div className="shanz-skeleton h-4 w-full rounded-[6px]" />
+                        <div className="shanz-skeleton h-4 w-5/6 rounded-[6px]" />
+                        <div className="shanz-skeleton h-28 w-full rounded-[8px]" />
+                      </div>
+                    )
                   ) : (
-                    <BlockEditor
-                      key={activePage.id}
-                      page={activePage}
-                      allPages={contentPages}
-                      role={effectiveRole}
-                      fontClass={canvasFontClass}
-                      textSizeClass={canvasTextSizeClass}
-                      localHighlights={activeMark.local_highlights ?? []}
-                      onSaveContent={handleSaveEditorContent}
-                      onSaveHighlight={async (text) => {
-                        const next = [
-                          {
-                            id: crypto.randomUUID(),
-                            text,
-                            created_at: new Date().toISOString(),
-                          },
-                          ...(activeMark.local_highlights ?? []),
-                        ];
-                        await updateMark(activePage.id, { local_highlights: next });
-                      }}
-                      onDeleteHighlight={async (id) => {
-                        const next = (activeMark.local_highlights ?? []).filter(
-                          (item) => item.id !== id
-                        );
-                        await updateMark(activePage.id, { local_highlights: next });
-                      }}
-                      onSelectPageById={(id) => {
-                        const target = pagesById.get(id);
-                        if (target && !target.deleted_at) {
-                          setSidePeekPage(target);
-                        } else {
-                          navigateToPage(id);
+                    <ChunkErrorBoundary>
+                      <BlockEditor
+                        key={activePage.id}
+                        page={activePage}
+                        allPages={contentPages}
+                        role={effectiveRole}
+                        fontClass={canvasFontClass}
+                        textSizeClass={canvasTextSizeClass}
+                        localHighlights={activeMark.local_highlights ?? []}
+                        onSaveContent={handleSaveEditorContent}
+                        onSaveHighlight={async (text) => {
+                          const next = [
+                            {
+                              id: crypto.randomUUID(),
+                              text,
+                              created_at: new Date().toISOString(),
+                            },
+                            ...(activeMark.local_highlights ?? []),
+                          ];
+                          await updateMark(activePage.id, { local_highlights: next });
+                        }}
+                        onDeleteHighlight={async (id) => {
+                          const next = (activeMark.local_highlights ?? []).filter(
+                            (item) => item.id !== id
+                          );
+                          await updateMark(activePage.id, { local_highlights: next });
+                        }}
+                        onSelectPageById={(id) => {
+                          const target = pagesById.get(id);
+                          if (target && !target.deleted_at) {
+                            setSidePeekPage(target);
+                          } else {
+                            navigateToPage(id);
+                          }
+                        }}
+                        onRequestCreateSubpage={() =>
+                          handleCreateMaterial(
+                            activePage.parent_id ?? activePage.id,
+                            activePage.is_published
+                          )
                         }
-                      }}
-                      onRequestCreateSubpage={() =>
-                        handleCreateMaterial(
-                          activePage.parent_id ?? activePage.id,
-                          activePage.is_published
-                        )
-                      }
-                      onOpenAiPaste={(afterId) =>
-                        setAiNotesModal({ open: true, afterBlockId: afterId ?? null })
-                      }
-                      onNotify={(msg) => setSyncMessage(msg)}
-                    />
+                        onOpenAiPaste={(afterId) =>
+                          setAiNotesModal({ open: true, afterBlockId: afterId ?? null })
+                        }
+                        onNotify={(msg) => setSyncMessage(msg)}
+                      />
+                    </ChunkErrorBoundary>
                   )}
                 </div>
 
@@ -2740,6 +2867,7 @@ export function WorkspaceShell() {
         )}
       </main>
 
+      <ChunkErrorBoundary>
       {sidePeekPage && (
         <SidePeekDrawer
           page={sidePeekPage}
@@ -2950,6 +3078,7 @@ export function WorkspaceShell() {
           onClose={() => setToolsModalOpen(false)}
         />
       )}
+      </ChunkErrorBoundary>
 
       {showScrollTop && (
         <button
