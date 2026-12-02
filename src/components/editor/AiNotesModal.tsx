@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Eraser, Sparkles, X } from "lucide-react";
+import { Check, Copy, Eraser, Sparkles, X } from "lucide-react";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { CLOUDNOTE_AI_PROMPT } from "@/lib/aiPrompt";
 import { parseAiMarkdownToBlocks } from "@/lib/blocks";
 import type { EditorBlock } from "@/types/workspace";
 
@@ -32,6 +33,8 @@ export function AiNotesModal({
   onClose,
 }: AiNotesModalProps) {
   const [rawText, setRawText] = useState("");
+  const [promptCopied, setPromptCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const dialogRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -45,7 +48,43 @@ export function AiNotesModal({
   useEffect(() => {
     if (!open) return;
     setRawText("");
+    setPromptCopied(false);
   }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyPrompt() {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(CLOUDNOTE_AI_PROMPT);
+      copied = true;
+    } catch {
+      const helper = document.createElement("textarea");
+      helper.value = CLOUDNOTE_AI_PROMPT;
+      helper.setAttribute("readonly", "");
+      helper.style.position = "fixed";
+      helper.style.opacity = "0";
+      document.body.appendChild(helper);
+      helper.select();
+      copied = document.execCommand("copy");
+      document.body.removeChild(helper);
+    }
+    if (!copied) return;
+    setPromptCopied(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setPromptCopied(false);
+      copyTimerRef.current = null;
+    }, 2000);
+  }
 
   const parsedBlocks = useMemo(
     () => (rawText.trim() ? parseAiMarkdownToBlocks(rawText) : []),
@@ -95,15 +134,35 @@ export function AiNotesModal({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup dialog tempel catatan AI"
-            title="Tutup (Esc)"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleCopyPrompt()}
+              title="Salin instruksi starter prompt untuk Gemini / NotebookLM"
+              aria-label={promptCopied ? "Prompt AI tersalin" : "Salin Prompt AI"}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2.5 text-xs font-medium transition-colors ${
+                promptCopied
+                  ? "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent)]"
+                  : "border-[var(--border-control)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {promptCopied ? (
+                <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <span>{promptCopied ? "Tersalin!" : "Salin Prompt AI"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup dialog tempel catatan AI"
+              title="Tutup (Esc)"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
