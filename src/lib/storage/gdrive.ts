@@ -6,7 +6,12 @@ import {
   sanitizeTiptapDocument,
 } from "@/lib/sanitize";
 import { isSupabaseConfigured } from "@/lib/storage/supabase";
-import type { BackupSnapshot, WorkspacePage } from "@/types/workspace";
+import type {
+  BackupSnapshot,
+  ExportScope,
+  TiptapDocument,
+  WorkspacePage,
+} from "@/types/workspace";
 
 export interface GDriveConfig {
   tokenUrl: string;
@@ -202,16 +207,74 @@ export async function requestGDriveAccessToken(
   return data.access_token;
 }
 
-export function buildJsonBackup(pages: WorkspacePage[]): string {
-  const sanitizedPages = pages.map((page) => ({
-    ...page,
-    blocks: sanitizeTiptapDocument(page.blocks),
-  }));
-  const snapshot: BackupSnapshot = {
-    version: 1,
+export function formatExportSlug(rawTitle: string): string {
+  const cleaned = rawTitle
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  return cleaned || "Untitled";
+}
+
+export function buildExportFilename(
+  scope: ExportScope,
+  rootTitle?: string
+): string {
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  if (scope === "folder") {
+    return `cloudnote-folder-${formatExportSlug(rootTitle || "Folder")}-${dateStamp}.json`;
+  }
+  if (scope === "file") {
+    return `cloudnote-file-${formatExportSlug(rootTitle || "File")}-${dateStamp}.json`;
+  }
+  return `cloudnote-workspace-${dateStamp}.json`;
+}
+
+export function buildJsonBackup(
+  pages: WorkspacePage[],
+  options?: { scope?: ExportScope; rootTitle?: string }
+): string {
+  const scope: ExportScope = options?.scope ?? "workspace";
+  const exportedPages = pages.map((page) => {
+    const sanitizedDoc = sanitizeTiptapDocument(page.blocks);
+    const parsedBlocks = parseBlocksFromPage({ ...page, blocks: sanitizedDoc });
+    const fullMarkdown =
+      parsedBlocks.length > 0
+        ? blocksToMarkdown(page.title, parsedBlocks).trim()
+        : (page.content_md ?? "").trim();
+    const compactBlocks: TiptapDocument = {
+      type: "doc",
+      blocks: parsedBlocks,
+      ...(sanitizedDoc.meta ? { meta: sanitizedDoc.meta } : {}),
+    };
+
+    return {
+      id: page.id,
+      parent_id: page.parent_id,
+      slug: page.slug,
+      title: page.title,
+      icon: page.icon,
+      cover_url: page.cover_url,
+      position: page.position,
+      is_published: Boolean(page.is_published),
+      deleted_at: page.deleted_at,
+      created_at: page.created_at,
+      updated_at: page.updated_at,
+      ...(sanitizedDoc.meta ? { meta: sanitizedDoc.meta } : {}),
+      content_md: fullMarkdown,
+      blocks: compactBlocks,
+    };
+  });
+
+  const snapshot = {
+    version: 1 as const,
+    workspace: "cloudnote" as const,
+    export_scope: scope,
+    root_title: options?.rootTitle ?? "CLOUDNOTE Workspace",
+    total_pages: exportedPages.length,
     exported_at: new Date().toISOString(),
-    workspace: "cloudnote",
-    pages: sanitizedPages,
+    pages: exportedPages,
   };
   return JSON.stringify(snapshot, null, 2);
 }
@@ -267,6 +330,15 @@ function validateRestoredPage(raw: unknown, index: number): WorkspacePage {
   const safeIcon =
     typeof item.icon === "string" && item.icon.length <= 32768 ? item.icon : null;
 
+  const rawBlocks =
+    item.blocks && typeof item.blocks === "object" && !Array.isArray(item.blocks)
+      ? (item.blocks as Record<string, unknown>)
+      : null;
+  const mergedRawDoc =
+    rawBlocks && !rawBlocks.meta && item.meta && typeof item.meta === "object"
+      ? { ...rawBlocks, meta: item.meta }
+      : item.blocks;
+
   return {
     id,
     parent_id:
@@ -281,7 +353,7 @@ function validateRestoredPage(raw: unknown, index: number): WorkspacePage {
       ALLOWED_COVER_PRESETS
     ),
     content_md: typeof item.content_md === "string" ? item.content_md : "",
-    blocks: sanitizeTiptapDocument(item.blocks),
+    blocks: sanitizeTiptapDocument(mergedRawDoc),
     position:
       typeof item.position === "number" && Number.isFinite(item.position)
         ? Math.trunc(item.position)
@@ -299,10 +371,15 @@ function validateRestoredPage(raw: unknown, index: number): WorkspacePage {
       typeof item.updated_at === "string" && item.updated_at.trim()
         ? item.updated_at
         : now,
+    content_loaded: true,
   };
 }
 
-export function parseBackupSnapshot(rawJson: string): WorkspacePage[] {
+export function parseBackupSnapshotFull(rawJson: string): {
+  scope?: ExportScope;
+  rootTitle?: string;
+  pages: WorkspacePage[];
+} {
   if (rawJson.length > MAX_BACKUP_BYTES) {
     throw new Error("Ukuran file backup melebihi batas aman (maksimal 10 MB).");
   }
@@ -323,7 +400,25 @@ export function parseBackupSnapshot(rawJson: string): WorkspacePage[] {
     throw new Error("Format file backup JSON tidak valid untuk CLOUDNOTE.");
   }
 
-  return parsed.pages.map((entry, index) => validateRestoredPage(entry, index));
+  const scope: ExportScope | undefined =
+    parsed.export_scope === "workspace" ||
+    parsed.export_scope === "folder" ||
+    parsed.export_scope === "file"
+      ? parsed.export_scope
+      : undefined;
+
+  return {
+    scope,
+    rootTitle:
+      typeof parsed.root_title === "string" && parsed.root_title.trim()
+        ? parsed.root_title.trim()
+        : undefined,
+    pages: parsed.pages.map((entry, index) => validateRestoredPage(entry, index)),
+  };
+}
+
+export function parseBackupSnapshot(rawJson: string): WorkspacePage[] {
+  return parseBackupSnapshotFull(rawJson).pages;
 }
 
 export function formatFileSize(bytes: number): string {

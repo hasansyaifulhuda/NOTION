@@ -4,7 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Eraser, Sparkles, X } from "lucide-react";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { CLOUDNOTE_AI_PROMPT } from "@/lib/aiPrompt";
-import { parseAiMarkdownToBlocks } from "@/lib/blocks";
+import {
+  extractBlocksFromCloudnoteJson,
+  parseAiMarkdownToBlocks,
+} from "@/lib/blocks";
 import type { EditorBlock } from "@/types/workspace";
 
 interface AiNotesModalProps {
@@ -86,10 +89,18 @@ export function AiNotesModal({
     }, 2000);
   }
 
-  const parsedBlocks = useMemo(
-    () => (rawText.trim() ? parseAiMarkdownToBlocks(rawText) : []),
-    [rawText]
-  );
+  const { parsedBlocks, isCloudnoteJson } = useMemo(() => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return { parsedBlocks: [] as EditorBlock[], isCloudnoteJson: false };
+    const fromJson = extractBlocksFromCloudnoteJson(trimmed);
+    if (fromJson !== null) {
+      return { parsedBlocks: fromJson, isCloudnoteJson: true };
+    }
+    return {
+      parsedBlocks: parseAiMarkdownToBlocks(rawText),
+      isCloudnoteJson: false,
+    };
+  }, [rawText]);
 
   if (!open) return null;
 
@@ -166,12 +177,12 @@ export function AiNotesModal({
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
-          <label
-            htmlFor="ai-notes-paste-input"
-            className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-          >
-            Tempel Teks Markdown dari AI
-          </label>
+            <label
+              htmlFor="ai-notes-paste-input"
+              className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+            >
+              Tempel Teks Markdown AI atau Export JSON CLOUDNOTE
+            </label>
           <textarea
             ref={textareaRef}
             id="ai-notes-paste-input"
@@ -189,10 +200,12 @@ export function AiNotesModal({
           <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
             {parsedBlocks.length > 0 ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-2.5 py-0.5 font-medium text-[var(--accent)]">
-                Terdeteksi {parsedBlocks.length} blok siap disisipkan
+                {isCloudnoteJson
+                  ? `JSON CLOUDNOTE · ${parsedBlocks.length} blok siap disisipkan`
+                  : `Terdeteksi ${parsedBlocks.length} blok siap disisipkan`}
               </span>
             ) : (
-              <span>Tempel catatan untuk pratinjau jumlah blok.</span>
+              <span>Tempel catatan Markdown atau JSON CLOUDNOTE untuk pratinjau.</span>
             )}
           </div>
 

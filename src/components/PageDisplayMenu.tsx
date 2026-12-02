@@ -25,6 +25,7 @@ import type { AccessRole, PageFont, PageFontSize } from "@/types/workspace";
 interface PageDisplayMenuProps {
   role: AccessRole;
   hasActivePage: boolean;
+  activePageIsFolder?: boolean;
   fontFamily: PageFont;
   fontSize: PageFontSize;
   fullWidth: boolean;
@@ -42,13 +43,14 @@ interface PageDisplayMenuProps {
   onCycleReadStatus?: () => void;
   onCopyLink?: () => void;
   onExportMarkdown?: () => void;
+  onExportContextJson?: () => void;
+  onImportContextJson?: () => void;
   onPrintPage?: () => void;
   onEditTitleAndIcon?: () => void;
   onInsertAllBlocksShowcase?: () => void;
   onClearAllBlocks?: () => void;
   onDuplicatePage?: () => void;
   onMoveToTrash?: () => void;
-  onQuickBackupJson?: () => void;
   onOpenBackup: () => void;
   onOpenTrash: () => void;
   onResetLocalMarks: () => void;
@@ -69,6 +71,7 @@ const FONT_SIZE_OPTIONS: Array<{ value: PageFontSize; label: string }> = [
 export const PageDisplayMenu = memo(function PageDisplayMenu({
   role,
   hasActivePage,
+  activePageIsFolder = false,
   fontFamily,
   fontSize,
   fullWidth,
@@ -86,13 +89,14 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
   onCycleReadStatus,
   onCopyLink,
   onExportMarkdown,
+  onExportContextJson,
+  onImportContextJson,
   onPrintPage,
   onEditTitleAndIcon,
   onInsertAllBlocksShowcase,
   onClearAllBlocks,
   onDuplicatePage,
   onMoveToTrash,
-  onQuickBackupJson,
   onOpenBackup,
   onOpenTrash,
   onResetLocalMarks,
@@ -281,10 +285,40 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     type="button"
                     role="menuitem"
                     onClick={() => runAndClose(onCopyLink)}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                   >
                     <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     <span>Salin Tautan Halaman</span>
+                  </button>
+                )}
+
+                {onExportContextJson && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onExportContextJson)}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>
+                      {activePageIsFolder ? "Export Folder JSON" : "Export File JSON"}
+                    </span>
+                  </button>
+                )}
+
+                {role === "admin" && onImportContextJson && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onImportContextJson)}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>
+                      {activePageIsFolder
+                        ? "Import JSON ke Folder Ini"
+                        : "Import JSON ke File Ini"}
+                    </span>
                   </button>
                 )}
 
@@ -293,7 +327,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     type="button"
                     role="menuitem"
                     onClick={() => runAndClose(onExportMarkdown)}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                   >
                     <FileDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     <span>Export Halaman Ini (.md)</span>
@@ -305,7 +339,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     type="button"
                     role="menuitem"
                     onClick={() => runAndClose(onPrintPage)}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                   >
                     <Printer className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     <span>Cetak / Simpan PDF</span>
@@ -317,7 +351,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     type="button"
                     role="menuitem"
                     onClick={() => runAndClose(onEditTitleAndIcon)}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                   >
                     <Pencil className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                     <span>Ubah Nama &amp; Ikon</span>
@@ -329,7 +363,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     type="button"
                     role="menuitem"
                     onClick={() => runAndClose(onInsertAllBlocksShowcase)}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                   >
                     <LayoutTemplate className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                     <span>Sisipkan Template Uji Semua Blok</span>
@@ -405,7 +439,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     type="button"
                     role="menuitem"
                     onClick={() => runAndClose(onDuplicatePage)}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                   >
                     <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     <span>Duplikat Halaman</span>
@@ -417,7 +451,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                     type="button"
                     role="menuitem"
                     onClick={() => runAndClose(onMoveToTrash)}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--danger)] hover:bg-[var(--danger-bg)] sm:min-h-[38px]"
                   >
                     <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     <span>Pindah ke Sampah</span>
@@ -432,28 +466,30 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
               hasActivePage ? "mt-2 border-t border-[var(--border-subtle)] pt-2" : ""
             }`}
           >
+            {!hasActivePage && onExportContextJson && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAndClose(onExportContextJson)}
+                className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Export Semua JSON</span>
+              </button>
+            )}
+
             {role === "admin" && (
               <>
-                {onQuickBackupJson && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => runAndClose(onQuickBackupJson)}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <Download className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-                    <span>Cadangkan Semua Data (.json)</span>
-                  </button>
-                )}
-
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => runAndClose(onOpenBackup)}
-                  className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
                 >
                   <Upload className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
-                  <span>Pulihkan / Kelola Backup</span>
+                  <span>
+                    {hasActivePage ? "Kelola Backup Workspace" : "Import / Restore JSON"}
+                  </span>
                 </button>
 
                 <button
@@ -479,7 +515,7 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
               type="button"
               role="menuitem"
               onClick={() => runAndClose(onResetLocalMarks)}
-              className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[38px]"
             >
               <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span>Reset Lokal</span>

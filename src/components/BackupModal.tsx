@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import {
+  buildExportFilename,
   buildJsonBackup,
   buildMarkdownBackup,
   downloadTextFile,
@@ -69,11 +70,13 @@ export function BackupModal({
     try {
       const fullPages = onEnsureFullPages ? await onEnsureFullPages() : pages;
       const token = await requestGDriveAccessToken();
-      const json = buildJsonBackup(fullPages);
-      const dateTag = new Date().toISOString().slice(0, 10);
+      const json = buildJsonBackup(fullPages, {
+        scope: "workspace",
+        rootTitle: "CLOUDNOTE Workspace",
+      });
       const result = await uploadFileToGDrive(
         token,
-        `cloudnote-backup-${dateTag}.json`,
+        buildExportFilename("workspace"),
         "application/json",
         json
       );
@@ -93,10 +96,12 @@ export function BackupModal({
     setErrorText(null);
     try {
       const fullPages = onEnsureFullPages ? await onEnsureFullPages() : pages;
-      const json = buildJsonBackup(fullPages);
-      const dateTag = new Date().toISOString().slice(0, 10);
+      const json = buildJsonBackup(fullPages, {
+        scope: "workspace",
+        rootTitle: "CLOUDNOTE Workspace",
+      });
       downloadTextFile(
-        `cloudnote-backup-${dateTag}.json`,
+        buildExportFilename("workspace"),
         json,
         "application/json"
       );

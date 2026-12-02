@@ -83,6 +83,7 @@ import type {
 } from "@/types/workspace";
 import {
   blocksToMarkdown,
+  blocksToPlainText,
   cloneBlocksWithFreshIds,
   collectDescendantIds,
   collectSubtreeIds,
@@ -95,10 +96,16 @@ import {
   isPageAccessibleToRole,
   isSectionPage,
   mergePageDocMeta,
+  parseAiMarkdownToBlocks,
   parseBlocksFromPage,
   serializeBlocksToDoc,
 } from "@/lib/blocks";
-import { buildJsonBackup, downloadTextFile } from "@/lib/storage/gdrive";
+import {
+  buildExportFilename,
+  buildJsonBackup,
+  downloadTextFile,
+  parseBackupSnapshotFull,
+} from "@/lib/storage/gdrive";
 import {
   loadOfflinePagesSnapshot,
   saveOfflinePagesSnapshot,
@@ -307,8 +314,10 @@ export function WorkspaceShell() {
   const [syncing, setSyncing] = useState(false);
   const [loadingContentPageId, setLoadingContentPageId] = useState<string | null>(null);
   const [failedContentPageId, setFailedContentPageId] = useState<string | null>(null);
+  const [editorRevision, setEditorRevision] = useState(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
+  const contextJsonInputRef = useRef<HTMLInputElement>(null);
   const readingBarRef = useRef<HTMLDivElement>(null);
   const inFlightPublishIdsRef = useRef<Set<string>>(new Set());
   const lastSyncAtRef = useRef(0);
@@ -1805,17 +1814,316 @@ export function WorkspaceShell() {
     setSyncMessage("Penanda baca, pin, dan preferensi lokal perangkat ini direset.");
   }
 
-  function handleQuickBackupJson() {
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    const json = buildJsonBackup(pagesRef.current);
-    downloadTextFile(
-      `cloudnote-backup-${dateStamp}.json`,
-      json,
-      "application/json"
+  async function hydratePagesList(
+    targets: WorkspacePage[]
+  ): Promise<WorkspacePage[]> {
+    const out: WorkspacePage[] = [];
+    const BATCH_SIZE = 5;
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      const slice = targets.slice(i, i + BATCH_SIZE);
+      const hydratedBatch = await Promise.all(
+        slice.map(async (page) =>
+          page.content_loaded === false
+            ? (await ensurePageContentLoaded(page.id)) ?? page
+            : page
+        )
+      );
+      out.push(...hydratedBatch);
+    }
+    return out;
+  }
+
+  async function handleExportContextJson() {
+    setErrorMessage(null);
+    try {
+      if (!activePage) {
+        setSyncMessage("Menyiapkan export lengkap seluruh workspace...");
+        const fullPages = await ensureAllPagesLoaded();
+        const json = buildJsonBackup(fullPages, {
+          scope: "workspace",
+          rootTitle: "CLOUDNOTE Workspace",
+        });
+        downloadTextFile(buildExportFilename("workspace"), json, "application/json");
+        setSyncMessage(
+          `Export workspace (${fullPages.length} halaman lengkap) berhasil diunduh.`
+        );
+        return;
+      }
+
+      if (activePageIsFolder) {
+        setSyncMessage(`Menyiapkan export lengkap folder "${activePage.title}"...`);
+        const descendantIds = collectDescendantIds(activePage.id, pagesRef.current);
+        const subtreeIds = new Set<string>([activePage.id, ...descendantIds]);
+        const subtree = pagesRef.current.filter(
+          (item) => subtreeIds.has(item.id) && !item.deleted_at
+        );
+        const hydratedSubtree = await hydratePagesList(subtree);
+        const json = buildJsonBackup(hydratedSubtree, {
+          scope: "folder",
+          rootTitle: activePage.title,
+        });
+        downloadTextFile(
+          buildExportFilename("folder", activePage.title),
+          json,
+          "application/json"
+        );
+        setSyncMessage(
+          `Export folder "${activePage.title}" (${hydratedSubtree.length} item lengkap) berhasil diunduh.`
+        );
+        return;
+      }
+
+      const hydrated =
+        activePage.content_loaded === false
+          ? (await ensurePageContentLoaded(activePage.id)) ?? activePage
+          : activePage;
+      const json = buildJsonBackup([hydrated], {
+        scope: "file",
+        rootTitle: hydrated.title,
+      });
+      downloadTextFile(
+        buildExportFilename("file", hydrated.title),
+        json,
+        "application/json"
+      );
+      setSyncMessage(`Export file "${hydrated.title}" berhasil diunduh.`);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Gagal mengekspor data JSON."
+      );
+    }
+  }
+
+  async function importPagesUnderFolder(
+    targetFolder: WorkspacePage | null,
+    importedPages: WorkspacePage[],
+    scope?: "workspace" | "folder" | "file",
+    defaultGroupSectionId?: string
+  ): Promise<number> {
+    const liveImported = importedPages.filter((p) => !p.deleted_at);
+    if (liveImported.length === 0) return 0;
+
+    const importedIdSet = new Set(liveImported.map((p) => p.id));
+    const bundleRoots = liveImported.filter(
+      (p) => !p.parent_id || !importedIdSet.has(p.parent_id)
     );
-    setSyncMessage(
-      `Cadangan seluruh workspace (${pagesRef.current.length} halaman) berhasil diunduh.`
+
+    const inheritedPublished = targetFolder
+      ? targetFolder.is_published
+      : homeTab === "public";
+
+    // When importing a single exported folder into an active folder, merge its sections
+    // and attach its children directly under the active folder.
+    let itemsToCreate = liveImported;
+    let flattenedRootId: string | null = null;
+    const sectionIdRemap = new Map<string, string>();
+
+    if (
+      targetFolder &&
+      scope === "folder" &&
+      bundleRoots.length === 1 &&
+      isFolderPage(bundleRoots[0]!) &&
+      (liveImported.length > 1 ||
+        getFolderContentSections(bundleRoots[0]!).length > 0)
+    ) {
+      const rootFolder = bundleRoots[0]!;
+      flattenedRootId = rootFolder.id;
+      itemsToCreate = liveImported.filter((p) => p.id !== rootFolder.id);
+
+      const importedSections = getFolderContentSections(rootFolder);
+      if (importedSections.length > 0) {
+        const existingSections = getFolderContentSections(targetFolder);
+        const addedSections: FolderContentSection[] = importedSections.map((sec) => {
+          const newSecId = crypto.randomUUID();
+          sectionIdRemap.set(sec.id, newSecId);
+          return { id: newSecId, title: sec.title };
+        });
+        const nextFolderBlocks = mergePageDocMeta(targetFolder.blocks, {
+          content_sections: [...existingSections, ...addedSections],
+        });
+        await persistAdminPatch(targetFolder, { blocks: nextFolderBlocks }, "");
+      }
+    }
+
+    if (itemsToCreate.length === 0) return 0;
+
+    const idMap = new Map<string, string>();
+    for (const item of itemsToCreate) {
+      idMap.set(item.id, crypto.randomUUID());
+    }
+
+    // Order parents before children so Supabase parent_id foreign keys succeed.
+    const itemById = new Map(itemsToCreate.map((item) => [item.id, item]));
+    const depthCache = new Map<string, number>();
+    const calcDepth = (id: string, seen = new Set<string>()): number => {
+      if (depthCache.has(id)) return depthCache.get(id)!;
+      const node = itemById.get(id);
+      if (!node || !node.parent_id || !itemById.has(node.parent_id) || seen.has(id)) {
+        depthCache.set(id, 0);
+        return 0;
+      }
+      seen.add(id);
+      const d = 1 + calcDepth(node.parent_id, seen);
+      depthCache.set(id, d);
+      return d;
+    };
+    const ordered = [...itemsToCreate].sort(
+      (a, b) => calcDepth(a.id) - calcDepth(b.id) || a.position - b.position
     );
+
+    const basePosition = pagesRef.current.length;
+    const createdList: WorkspacePage[] = [];
+
+    for (let idx = 0; idx < ordered.length; idx += 1) {
+      const item = ordered[idx]!;
+      const newId = idMap.get(item.id)!;
+      const isDirectUnderTarget =
+        !item.parent_id ||
+        item.parent_id === flattenedRootId ||
+        !idMap.has(item.parent_id);
+      const nextParentId = isDirectUnderTarget
+        ? targetFolder?.id ?? null
+        : idMap.get(item.parent_id!) ?? targetFolder?.id ?? null;
+
+      let parsedBlocks = parseBlocksFromPage(item);
+      if (parsedBlocks.length === 0 && (item.content_md ?? "").trim()) {
+        parsedBlocks = parseAiMarkdownToBlocks(item.content_md);
+      }
+      const freshBlocks = cloneBlocksWithFreshIds(parsedBlocks);
+      const existingMeta = !Array.isArray(item.blocks) ? item.blocks?.meta : undefined;
+      const nextMeta: Record<string, unknown> = existingMeta ? { ...existingMeta } : {};
+
+      if (isDirectUnderTarget && targetFolder) {
+        if (isFolderPage(item)) {
+          nextMeta.is_folder = true;
+        }
+        const origSecId = getItemGroupSectionId(item);
+        if (origSecId && sectionIdRemap.has(origSecId)) {
+          nextMeta.group_section_id = sectionIdRemap.get(origSecId);
+        } else if (defaultGroupSectionId && !origSecId) {
+          nextMeta.group_section_id = defaultGroupSectionId;
+        } else if (origSecId && !sectionIdRemap.has(origSecId)) {
+          delete nextMeta.group_section_id;
+        }
+      }
+
+      const nextDoc = serializeBlocksToDoc(
+        freshBlocks,
+        Object.keys(nextMeta).length > 0 ? (nextMeta as TiptapDocument["meta"]) : undefined
+      );
+      const plainText =
+        blocksToPlainText(freshBlocks) || (item.content_md ?? "").trim();
+
+      const draft: Omit<WorkspacePage, "created_at" | "updated_at"> = {
+        id: newId,
+        parent_id: nextParentId,
+        slug: buildSlug(item.title),
+        title: item.title,
+        icon: item.icon,
+        cover_url: item.cover_url,
+        content_md: plainText,
+        blocks: nextDoc,
+        position: basePosition + idx,
+        is_published: inheritedPublished,
+        deleted_at: null,
+      };
+
+      const created = supabaseReady
+        ? await createRemotePage(draft)
+        : {
+            ...draft,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            content_loaded: true,
+          };
+      createdList.push(created);
+    }
+
+    await upsertCachedPages(createdList);
+    setPages((prev) => {
+      const next = [...prev, ...createdList];
+      pagesRef.current = next;
+      saveOfflinePagesSnapshot(next);
+      return next;
+    });
+    return createdList.length;
+  }
+
+  async function handleContextJsonFileSelected(
+    event: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || auth.role !== "admin") return;
+    if (supabaseReady && isOffline) {
+      setErrorMessage("Sedang offline. Import JSON hanya dapat dilakukan saat terhubung.");
+      return;
+    }
+
+    setErrorMessage(null);
+    try {
+      const rawText = await file.text();
+      const { scope, pages: importedPages } = parseBackupSnapshotFull(rawText);
+      const liveImported = importedPages.filter((p) => !p.deleted_at);
+      if (liveImported.length === 0) {
+        throw new Error("File JSON tidak berisi halaman aktif untuk diimpor.");
+      }
+
+      if (activePage && activePageIsFolder) {
+        const count = await importPagesUnderFolder(activePage, liveImported, scope);
+        setSyncMessage(
+          `Berhasil mengimpor ${count} item ke folder "${activePage.title}".`
+        );
+        return;
+      }
+
+      if (activePage && !activePageIsFolder) {
+        const contentCandidates = liveImported.filter((p) => !isFolderPage(p));
+        if (liveImported.length === 1 || contentCandidates.length === 1) {
+          const source = contentCandidates[0] ?? liveImported[0]!;
+          let importedBlocks = parseBlocksFromPage(source);
+          if (importedBlocks.length === 0 && (source.content_md ?? "").trim()) {
+            importedBlocks = parseAiMarkdownToBlocks(source.content_md);
+          }
+          const freshBlocks = cloneBlocksWithFreshIds(importedBlocks);
+          const existingMeta = !Array.isArray(activePage.blocks)
+            ? activePage.blocks?.meta
+            : undefined;
+          const nextDoc = serializeBlocksToDoc(freshBlocks, existingMeta);
+          const plainText =
+            blocksToPlainText(freshBlocks) || (source.content_md ?? "").trim();
+
+          await persistAdminPatch(
+            activePage,
+            { blocks: nextDoc, content_md: plainText },
+            `Isi "${activePage.title}" diperbarui dari JSON (${freshBlocks.length} blok).`
+          );
+          setEditorRevision((prev) => prev + 1);
+        } else {
+          const parentFolder = activePage.parent_id
+            ? pagesRef.current.find((p) => p.id === activePage.parent_id) ?? null
+            : null;
+          const count = await importPagesUnderFolder(
+            parentFolder,
+            liveImported,
+            scope,
+            getItemGroupSectionId(activePage)
+          );
+          setSyncMessage(
+            parentFolder
+              ? `Berhasil mengimpor ${count} item ke folder "${parentFolder.title}".`
+              : `Berhasil mengimpor ${count} item ke Beranda.`
+          );
+        }
+        return;
+      }
+
+      await handleRestoreBackupPages(importedPages);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Gagal mengimpor file JSON."
+      );
+    }
   }
 
   const canvasFontClass =
@@ -2326,6 +2634,7 @@ export function WorkspaceShell() {
             <PageDisplayMenu
               role={auth.role}
               hasActivePage={Boolean(activePage && activeMark)}
+              activePageIsFolder={activePageIsFolder}
               fontFamily={activeMark?.font_family ?? "sans"}
               fontSize={activeFontSize}
               fullWidth={activeMark?.full_width ?? false}
@@ -2404,6 +2713,12 @@ export function WorkspaceShell() {
                     }
                   : undefined
               }
+              onExportContextJson={() => void handleExportContextJson()}
+              onImportContextJson={
+                activePage && auth.role === "admin"
+                  ? () => contextJsonInputRef.current?.click()
+                  : undefined
+              }
               onPrintPage={activePage ? () => window.print() : undefined}
               onEditTitleAndIcon={
                 activePage
@@ -2434,7 +2749,6 @@ export function WorkspaceShell() {
               onMoveToTrash={
                 activePage ? () => void handleMoveToTrash(activePage) : undefined
               }
-              onQuickBackupJson={handleQuickBackupJson}
               onOpenBackup={() => setBackupModalOpen(true)}
               onOpenTrash={() => setTrashModalOpen(true)}
               onResetLocalMarks={() => void handleResetLocalMarks()}
@@ -2823,7 +3137,7 @@ export function WorkspaceShell() {
                   ) : (
                     <ChunkErrorBoundary>
                       <BlockEditor
-                        key={activePage.id}
+                        key={`${activePage.id}:${editorRevision}`}
                         page={activePage}
                         allPages={contentPages}
                         role={effectiveRole}
@@ -3100,6 +3414,17 @@ export function WorkspaceShell() {
           <ArrowUp className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
         </button>
       )}
+
+      <input
+        ref={contextJsonInputRef}
+        id="cloudnote-context-json-import"
+        name="cloudnote-context-json-import"
+        type="file"
+        accept=".json,application/json"
+        aria-label="Impor file JSON CLOUDNOTE"
+        className="hidden"
+        onChange={(e) => void handleContextJsonFileSelected(e)}
+      />
 
       <TopPillToast
         message={syncMessage}

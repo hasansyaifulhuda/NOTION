@@ -240,9 +240,14 @@ export interface PageMark {
   updated_at: string;
 }
 
+export type ExportScope = "workspace" | "folder" | "file";
+
 export interface BackupSnapshot {
   version: 1;
   exported_at: string;
   workspace: "cloudnote" | "shanz-workspace";
+  export_scope?: ExportScope;
+  root_title?: string;
+  total_pages?: number;
   pages: WorkspacePage[];
 }

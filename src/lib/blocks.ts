@@ -1584,3 +1584,102 @@ export function parseAiMarkdownToBlocks(rawMarkdown: string): EditorBlock[] {
 
   return blocks;
 }
+
+/**
+ * Auto-detects pasted CLOUDNOTE JSON exports (workspace, folder, or single file)
+ * and extracts sanitized EditorBlock items with fresh IDs for AiNotesModal.
+ * Returns null if the input is not a CLOUDNOTE JSON payload.
+ */
+export function extractBlocksFromCloudnoteJson(rawText: string): EditorBlock[] | null {
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const root = parsed as Record<string, unknown>;
+
+  const isCloudnoteWrapper =
+    root.workspace === "cloudnote" ||
+    root.workspace === "shanz-workspace" ||
+    Array.isArray(root.pages);
+  const isSinglePageObj =
+    typeof root.blocks === "object" &&
+    root.blocks !== null &&
+    !Array.isArray(root.blocks) &&
+    (root.blocks as Record<string, unknown>).type === "doc";
+
+  if (!isCloudnoteWrapper && !isSinglePageObj) return null;
+
+  const rawPages: Array<Record<string, unknown>> = Array.isArray(root.pages)
+    ? root.pages.filter(
+        (p): p is Record<string, unknown> =>
+          Boolean(p) && typeof p === "object" && !Array.isArray(p)
+      )
+    : [root];
+
+  const extractedPerPage: Array<{ title: string; blocks: EditorBlock[] }> = [];
+
+  for (const entry of rawPages) {
+    if (typeof entry.deleted_at === "string" && entry.deleted_at.trim()) continue;
+    const title = typeof entry.title === "string" ? entry.title.trim() : "";
+    const contentMd = typeof entry.content_md === "string" ? entry.content_md : "";
+    const pseudoPage = {
+      id: typeof entry.id === "string" ? entry.id : "imported",
+      parent_id: null,
+      slug: "imported",
+      title,
+      icon: null,
+      cover_url: null,
+      content_md: contentMd,
+      blocks:
+        entry.blocks && typeof entry.blocks === "object"
+          ? (entry.blocks as WorkspacePage["blocks"])
+          : { type: "doc" as const, blocks: [] },
+      position: 0,
+      is_published: false,
+      deleted_at: null,
+      created_at: "",
+      updated_at: "",
+    };
+
+    let pageBlocks = parseBlocksFromPage(pseudoPage);
+    if (pageBlocks.length === 0 && contentMd.trim()) {
+      pageBlocks = parseAiMarkdownToBlocks(contentMd);
+    }
+    if (pageBlocks.length > 0) {
+      extractedPerPage.push({
+        title,
+        blocks: cloneBlocksWithFreshIds(pageBlocks),
+      });
+    }
+  }
+
+  if (extractedPerPage.length === 0) return [];
+  if (extractedPerPage.length === 1) return extractedPerPage[0]!.blocks;
+
+  const combined: EditorBlock[] = [];
+  extractedPerPage.forEach((item, idx) => {
+    if (idx > 0) {
+      combined.push({ id: crypto.randomUUID(), type: "divider" });
+    }
+    const firstIsTitleHeading =
+      item.blocks[0]?.type === "heading1" &&
+      (item.blocks[0]?.text ?? "").trim().toLowerCase() === item.title.toLowerCase();
+    if (item.title && !firstIsTitleHeading) {
+      combined.push({
+        id: crypto.randomUUID(),
+        type: "heading1",
+        text: item.title,
+      });
+    }
+    combined.push(...item.blocks);
+  });
+
+  return combined;
+}
