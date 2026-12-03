@@ -22,6 +22,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { AutoGrowCellTextarea } from "@/components/editor/SpecialBlocks";
 import {
   buildDriveImageUrls,
   extractDriveFileId,
@@ -419,20 +420,18 @@ function PhotoCard({
 
         {/* Per-photo caption */}
         {isAdmin ? (
-          <input
+          <AutoGrowCellTextarea
             id={`photo-caption-${item.id}`}
             name={`photo-caption-${item.id}`}
-            type="text"
-            autoComplete="off"
             value={item.caption ?? ""}
-            onChange={(e) => onUpdateItem({ caption: e.target.value })}
+            onChange={(val) => onUpdateItem({ caption: val })}
             placeholder={isMulti ? `Caption foto ${index + 1}...` : "Tambah caption foto..."}
-            aria-label={`Caption foto ${index + 1}`}
-            className="mt-1.5 w-full bg-transparent text-center text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/50 focus:outline-none"
+            ariaLabel={`Caption foto ${index + 1}`}
+            className="mt-1.5 w-full text-center text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/50"
           />
         ) : (
           item.caption && (
-            <p className="mt-1.5 text-center text-xs text-[var(--text-secondary)]">
+            <p className="mt-1.5 whitespace-pre-wrap break-words text-center text-xs leading-snug text-[var(--text-secondary)]">
               {item.caption}
             </p>
           )
@@ -525,19 +524,19 @@ export function ImageBlockView({
             Slot Gambar
           </p>
           {isAdmin ? (
-            <input
+            <AutoGrowCellTextarea
               id={`img-slot-caption-${block.id}`}
               name={`img-slot-caption-${block.id}`}
-              type="text"
-              autoComplete="off"
               value={block.caption ?? block.alt ?? ""}
-              onChange={(e) => onChange({ caption: e.target.value, alt: e.target.value })}
+              onChange={(val) => onChange({ caption: val, alt: val })}
               placeholder="Deskripsi gambar yang perlu disisipkan..."
-              aria-label="Deskripsi slot gambar"
-              className="w-full bg-transparent text-center text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+              ariaLabel="Deskripsi slot gambar"
+              className="w-full text-center text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55"
             />
           ) : (
-            <p className="text-sm text-[var(--text-primary)]">{slotLabel}</p>
+            <p className="whitespace-pre-wrap break-words text-sm leading-snug text-[var(--text-primary)]">
+              {slotLabel}
+            </p>
           )}
 
           {isAdmin && (
@@ -992,20 +991,18 @@ export function ImageBlockView({
         {/* Main gallery caption */}
         {isMulti &&
           (isAdmin ? (
-            <input
+            <AutoGrowCellTextarea
               id={`img-gallery-caption-${block.id}`}
               name={`img-gallery-caption-${block.id}`}
-              type="text"
-              autoComplete="off"
               value={block.caption ?? ""}
-              onChange={(e) => onChange({ caption: e.target.value })}
+              onChange={(val) => onChange({ caption: val })}
               placeholder="Tambah caption utama galeri (opsional)..."
-              aria-label="Caption utama galeri"
-              className="mt-2 w-full bg-transparent text-center text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/50 focus:outline-none"
+              ariaLabel="Caption utama galeri"
+              className="mt-2 w-full text-center text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/50"
             />
           ) : (
             block.caption && (
-              <figcaption className="mt-2 text-center text-xs text-[var(--text-secondary)]">
+              <figcaption className="mt-2 whitespace-pre-wrap break-words text-center text-xs leading-snug text-[var(--text-secondary)]">
                 {block.caption}
               </figcaption>
             )

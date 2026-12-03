@@ -22,6 +22,7 @@ import {
   Video,
   X,
 } from "lucide-react";
+import { AutoGrowCellTextarea } from "@/components/editor/SpecialBlocks";
 import { renderMermaidSvg } from "@/lib/mermaidRender";
 import { parseVideoSource, type VideoOrientation } from "@/lib/videoEmbed";
 import type { AsciiArtData, EditorBlock } from "@/types/workspace";
@@ -239,21 +240,19 @@ export function VideoBlockView({
             )}
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between gap-2">
+          <div className="mt-1.5 flex items-start justify-between gap-2">
             {isAdmin ? (
-              <input
+              <AutoGrowCellTextarea
                 id={`video-caption-${block.id}`}
                 name={`video-caption-${block.id}`}
-                type="text"
-                autoComplete="off"
                 value={block.caption ?? ""}
-                onChange={(e) => onChange({ caption: e.target.value })}
+                onChange={(val) => onChange({ caption: val })}
                 placeholder="Tambah caption video (opsional)..."
-                aria-label="Caption video"
-                className="min-w-0 flex-1 bg-transparent text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+                ariaLabel="Caption video"
+                className="min-w-0 flex-1 text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55"
               />
             ) : (
-              <figcaption className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">
+              <figcaption className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs leading-snug text-[var(--text-secondary)]">
                 {block.caption || `${parsed.provider} Video`}
               </figcaption>
             )}
@@ -415,19 +414,17 @@ export function AsciiSymbolBlockView({
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
           {isAdmin ? (
-            <input
+            <AutoGrowCellTextarea
               id={`ascii-title-${block.id}`}
               name={`ascii-title-${block.id}`}
-              type="text"
-              autoComplete="off"
               value={data.title}
-              onChange={(e) => updateAscii({ title: e.target.value })}
+              onChange={(val) => updateAscii({ title: val })}
               placeholder="Judul blok ASCII / Simbol..."
-              aria-label="Judul blok ASCII atau simbol"
-              className="min-w-[120px] flex-1 bg-transparent text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
+              ariaLabel="Judul blok ASCII atau simbol"
+              className="min-w-[120px] flex-1 text-xs font-semibold text-[var(--text-primary)]"
             />
           ) : (
-            <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs font-semibold leading-snug text-[var(--text-primary)]">
               {data.title || "ASCII / Simbol"}
             </span>
           )}
@@ -748,22 +745,20 @@ export function MermaidBlockView({
     <div className="my-2 overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 px-3 py-2 text-xs">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 font-medium text-[var(--text-primary)]">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 font-medium text-[var(--text-primary)]">
             <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
             {isAdmin ? (
-              <input
+              <AutoGrowCellTextarea
                 id={`mermaid-title-${block.id}`}
                 name={`mermaid-title-${block.id}`}
-                type="text"
-                autoComplete="off"
                 value={block.title ?? ""}
-                onChange={(e) => onChange({ title: e.target.value })}
+                onChange={(val) => onChange({ title: val })}
                 placeholder="Diagram Mermaid"
-                aria-label="Judul diagram Mermaid"
-                className="min-w-[110px] max-w-[260px] rounded-[4px] border-b border-transparent bg-transparent px-1 py-0.5 text-xs font-medium text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]/60 focus:border-[var(--accent)] focus:bg-[var(--bg-canvas)] focus:outline-none"
+                ariaLabel="Judul diagram Mermaid"
+                className="min-w-[110px] flex-1 rounded-[4px] border-b border-transparent px-1 py-0.5 text-xs font-medium text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]/60 focus:border-[var(--accent)] focus:bg-[var(--bg-canvas)]"
               />
             ) : (
-              <span className="truncate">{displayTitle}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-snug">{displayTitle}</span>
             )}
           </div>
 

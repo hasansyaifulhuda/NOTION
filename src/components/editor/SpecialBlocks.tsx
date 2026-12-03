@@ -55,21 +55,21 @@ export const TABLE_SCALE_OPTIONS: Array<{
     label: "100% (Normal)",
     tableTextClass: "text-xs sm:text-sm",
     cellPadClass: "px-2 py-2 sm:px-2.5",
-    narrowMinWidthClass: (c) => (c >= 5 ? "max-[479px]:min-w-[460px]" : ""),
+    narrowMinWidthClass: (c) => (c >= 6 ? "max-[639px]:min-w-[520px]" : ""),
   },
   {
     value: 85,
     label: "85% (Sedang)",
     tableTextClass: "text-[11px] sm:text-xs",
     cellPadClass: "px-2 py-1.5",
-    narrowMinWidthClass: (c) => (c >= 6 ? "max-[479px]:min-w-[400px]" : ""),
+    narrowMinWidthClass: (c) => (c >= 6 ? "max-[639px]:min-w-[440px]" : ""),
   },
   {
     value: 75,
     label: "75% (Kompak)",
     tableTextClass: "text-[10.5px] sm:text-[11px]",
     cellPadClass: "px-1.5 py-1",
-    narrowMinWidthClass: (c) => (c >= 8 ? "max-[479px]:min-w-[360px]" : ""),
+    narrowMinWidthClass: (c) => (c >= 8 ? "max-[639px]:min-w-[400px]" : ""),
   },
   {
     value: 65,
@@ -88,24 +88,32 @@ export function resolveTableScale(scale?: TableScale) {
 }
 
 export function AutoGrowCellTextarea({
+  id,
+  name,
   value,
   placeholder,
   ariaLabel,
   className = "",
+  style,
   autoFocus = false,
   textareaRef,
   onFocus,
   onChange,
+  onKeyDown,
   onEscape,
 }: {
+  id?: string;
+  name?: string;
   value: string;
   placeholder?: string;
   ariaLabel: string;
   className?: string;
+  style?: React.CSSProperties;
   autoFocus?: boolean;
   textareaRef?: (el: HTMLTextAreaElement | null) => void;
   onFocus?: () => void;
   onChange: (value: string) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onEscape?: () => void;
 }) {
   const internalRef = useRef<HTMLTextAreaElement | null>(null);
@@ -133,7 +141,9 @@ export function AutoGrowCellTextarea({
     }
   }, [autoFocus]);
 
-  const cellFieldId = useId();
+  const fallbackFieldId = useId();
+  const fieldId = id ?? fallbackFieldId;
+  const fieldName = name ?? fieldId;
 
   return (
     <textarea
@@ -141,14 +151,20 @@ export function AutoGrowCellTextarea({
         internalRef.current = el;
         textareaRef?.(el);
       }}
-      id={cellFieldId}
-      name={cellFieldId}
+      id={fieldId}
+      name={fieldName}
       autoComplete="off"
       rows={1}
       value={value}
       placeholder={placeholder}
       aria-label={ariaLabel}
+      style={style}
       onFocus={onFocus}
+      onInput={(e) => {
+        const el = e.currentTarget;
+        el.style.height = "auto";
+        el.style.height = `${el.scrollHeight}px`;
+      }}
       onChange={(e) => onChange(e.target.value)}
       onPaste={(e) => {
         if (e.clipboardData?.files && e.clipboardData.files.length > 0) return;
@@ -169,6 +185,8 @@ export function AutoGrowCellTextarea({
         });
       }}
       onKeyDown={(e) => {
+        onKeyDown?.(e);
+        if (e.defaultPrevented) return;
         if ((e.metaKey || e.ctrlKey) && e.key === ".") {
           e.preventDefault();
           const el = e.currentTarget;
@@ -189,7 +207,7 @@ export function AutoGrowCellTextarea({
           onEscape?.();
         }
       }}
-      className={`block w-full resize-none overflow-hidden bg-transparent whitespace-normal break-words [overflow-wrap:anywhere] leading-snug focus:outline-none ${className}`}
+      className={`block w-full resize-none overflow-hidden bg-transparent whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug focus:outline-none ${className}`}
     />
   );
 }
@@ -674,7 +692,7 @@ export function TableBlockView({
                               }`}
                             />
                           ) : (
-                            <div className="min-h-[1.25em] whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
+                            <div className="min-h-[1.25em] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug">
                               {cell ? (
                                 <InlineText
                                   text={cell}
@@ -836,19 +854,17 @@ export function DriveAttachmentBlockView({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               {isAdmin && onChange ? (
-                <input
+                <AutoGrowCellTextarea
                   id={`drive-att-name-${block.id}`}
                   name={`drive-att-name-${block.id}`}
-                  type="text"
-                  autoComplete="off"
                   value={block.name ?? ""}
-                  onChange={(e) => onChange({ name: e.target.value })}
+                  onChange={(val) => onChange({ name: val })}
                   placeholder="Nama file lampiran..."
-                  aria-label="Nama file lampiran"
-                  className="min-w-[140px] flex-1 bg-transparent text-sm font-medium text-[var(--text-primary)] focus:outline-none"
+                  ariaLabel="Nama file lampiran"
+                  className="min-w-[140px] flex-1 text-sm font-medium text-[var(--text-primary)]"
                 />
               ) : (
-                <p className="truncate text-sm font-medium text-[var(--text-primary)]">{name}</p>
+                <p className="break-words text-sm font-medium text-[var(--text-primary)]">{name}</p>
               )}
               {extBadge && (
                 <span className="rounded bg-[var(--accent)]/12 px-1.5 py-0.5 font-code text-[10px] font-semibold text-[var(--accent)]">
@@ -861,20 +877,18 @@ export function DriveAttachmentBlockView({
             </div>
 
             {isAdmin && onChange ? (
-              <input
+              <AutoGrowCellTextarea
                 id={`drive-att-desc-${block.id}`}
                 name={`drive-att-desc-${block.id}`}
-                type="text"
-                autoComplete="off"
                 value={block.description ?? ""}
-                onChange={(e) => onChange({ description: e.target.value })}
+                onChange={(val) => onChange({ description: val })}
                 placeholder="Deskripsi singkat file (opsional, mis. Lab Packet Tracer VLAN)..."
-                aria-label="Deskripsi singkat lampiran"
-                className="mt-0.5 w-full bg-transparent text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+                ariaLabel="Deskripsi singkat lampiran"
+                className="mt-0.5 w-full text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55"
               />
             ) : (
               block.description && (
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">
                   {block.description}
                 </p>
               )
@@ -1269,27 +1283,23 @@ export function BookmarkBlockView({
         </div>
 
         <div className="grid gap-2 sm:grid-cols-2">
-          <input
+          <AutoGrowCellTextarea
             id={`bookmark-title-${block.id}`}
             name={`bookmark-title-${block.id}`}
-            type="text"
-            autoComplete="off"
             value={draftTitle}
-            onChange={(e) => setDraftTitle(e.target.value)}
+            onChange={(val) => setDraftTitle(val)}
             placeholder="Judul halaman (otomatis jika dikosongkan)"
-            aria-label="Judul bookmark"
-            className="min-h-[36px] rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)]"
+            ariaLabel="Judul bookmark"
+            className="min-h-[36px] rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)]"
           />
-          <input
+          <AutoGrowCellTextarea
             id={`bookmark-desc-${block.id}`}
             name={`bookmark-desc-${block.id}`}
-            type="text"
-            autoComplete="off"
             value={draftDesc}
-            onChange={(e) => setDraftDesc(e.target.value)}
+            onChange={(val) => setDraftDesc(val)}
             placeholder="Deskripsi singkat website (opsional)"
-            aria-label="Deskripsi bookmark"
-            className="min-h-[36px] rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)]"
+            ariaLabel="Deskripsi bookmark"
+            className="min-h-[36px] rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)]"
           />
         </div>
 

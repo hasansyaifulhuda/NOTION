@@ -482,7 +482,7 @@ export function IpTableBlockView({
                           className="min-w-0 flex-1 text-[inherit] font-semibold text-[var(--text-primary)]"
                         />
                       ) : (
-                        <span className="min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
+                        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug">
                           {headerCell ? (
                             <InlineText
                               text={headerCell}
@@ -563,7 +563,7 @@ export function IpTableBlockView({
                           />
                         ) : (
                           <div
-                            className={`min-h-[1.25em] whitespace-normal break-words [overflow-wrap:anywhere] leading-snug ${
+                            className={`min-h-[1.25em] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug ${
                               isIpCol ? "font-code" : ""
                             }`}
                           >
@@ -727,19 +727,17 @@ export function DiffComparisonBlockView({
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <XCircle className="h-4 w-4 shrink-0 text-rose-500" strokeWidth={1.75} aria-hidden="true" />
               {isAdmin ? (
-                <input
+                <AutoGrowCellTextarea
                   id={`diff-wrong-title-${block.id}`}
                   name={`diff-wrong-title-${block.id}`}
-                  type="text"
-                  autoComplete="off"
                   value={data.wrongTitle}
-                  onChange={(e) => updateDiff({ wrongTitle: e.target.value })}
-                  aria-label="Judul panel salah"
-                  className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-rose-700 focus:outline-none dark:text-rose-400"
+                  onChange={(val) => updateDiff({ wrongTitle: val })}
+                  ariaLabel="Judul panel salah"
+                  className="min-w-0 flex-1 text-xs font-semibold text-rose-700 dark:text-rose-400"
                   style={{ color: "#e11d48" }}
                 />
               ) : (
-                <span className="truncate text-xs font-semibold" style={{ color: "#e11d48" }}>
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs font-semibold leading-snug" style={{ color: "#e11d48" }}>
                   {data.wrongTitle}
                 </span>
               )}
@@ -768,7 +766,7 @@ export function DiffComparisonBlockView({
               code={data.wrongCode}
               language={data.syntax}
               isAdmin={isAdmin}
-              wordWrap={false}
+              wordWrap={true}
               maxHeightClass="max-h-[320px]"
               placeholder="Tulis konfigurasi yang salah / menyebabkan error..."
               ariaLabel="Kode konfigurasi salah"
@@ -779,19 +777,17 @@ export function DiffComparisonBlockView({
           {(isAdmin || data.wrongNote.trim()) && (
             <div className="border-t border-rose-500/20 px-3 py-2">
               {isAdmin ? (
-                <input
+                <AutoGrowCellTextarea
                   id={`diff-wrong-note-${block.id}`}
                   name={`diff-wrong-note-${block.id}`}
-                  type="text"
-                  autoComplete="off"
                   value={data.wrongNote}
-                  onChange={(e) => updateDiff({ wrongNote: e.target.value })}
+                  onChange={(val) => updateDiff({ wrongNote: val })}
                   placeholder="Catatan penyebab error (opsional)..."
-                  aria-label="Catatan penyebab error"
-                  className="w-full bg-transparent text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+                  ariaLabel="Catatan penyebab error"
+                  className="w-full text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55"
                 />
               ) : (
-                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--text-secondary)]">
                   {data.wrongNote}
                 </p>
               )}
@@ -805,19 +801,17 @@ export function DiffComparisonBlockView({
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.75} aria-hidden="true" />
               {isAdmin ? (
-                <input
+                <AutoGrowCellTextarea
                   id={`diff-right-title-${block.id}`}
                   name={`diff-right-title-${block.id}`}
-                  type="text"
-                  autoComplete="off"
                   value={data.rightTitle}
-                  onChange={(e) => updateDiff({ rightTitle: e.target.value })}
-                  aria-label="Judul panel benar"
-                  className="min-w-0 flex-1 bg-transparent text-xs font-semibold focus:outline-none"
+                  onChange={(val) => updateDiff({ rightTitle: val })}
+                  ariaLabel="Judul panel benar"
+                  className="min-w-0 flex-1 text-xs font-semibold"
                   style={{ color: "#10b981" }}
                 />
               ) : (
-                <span className="truncate text-xs font-semibold" style={{ color: "#10b981" }}>
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs font-semibold leading-snug" style={{ color: "#10b981" }}>
                   {data.rightTitle}
                 </span>
               )}
@@ -846,7 +840,7 @@ export function DiffComparisonBlockView({
               code={data.rightCode}
               language={data.syntax}
               isAdmin={isAdmin}
-              wordWrap={false}
+              wordWrap={true}
               maxHeightClass="max-h-[320px]"
               placeholder="Tulis konfigurasi yang benar / solusi perbaikan..."
               ariaLabel="Kode konfigurasi benar"
@@ -857,19 +851,17 @@ export function DiffComparisonBlockView({
           {(isAdmin || data.rightNote.trim()) && (
             <div className="border-t border-emerald-500/20 px-3 py-2">
               {isAdmin ? (
-                <input
+                <AutoGrowCellTextarea
                   id={`diff-right-note-${block.id}`}
                   name={`diff-right-note-${block.id}`}
-                  type="text"
-                  autoComplete="off"
                   value={data.rightNote}
-                  onChange={(e) => updateDiff({ rightNote: e.target.value })}
+                  onChange={(val) => updateDiff({ rightNote: val })}
                   placeholder="Catatan penjelasan perbaikan (opsional)..."
-                  aria-label="Catatan penjelasan perbaikan"
-                  className="w-full bg-transparent text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+                  ariaLabel="Catatan penjelasan perbaikan"
+                  className="w-full text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/55"
                 />
               ) : (
-                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--text-secondary)]">
                   {data.rightNote}
                 </p>
               )}
@@ -991,19 +983,17 @@ export function DiagnosticChecklistBlockView({
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <ClipboardCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
             {isAdmin ? (
-              <input
+              <AutoGrowCellTextarea
                 id={`diag-title-${block.id}`}
                 name={`diag-title-${block.id}`}
-                type="text"
-                autoComplete="off"
                 value={block.diagnosticTitle ?? ""}
-                onChange={(e) => onChange({ diagnosticTitle: e.target.value })}
+                onChange={(val) => onChange({ diagnosticTitle: val })}
                 placeholder="Judul panduan troubleshooting..."
-                aria-label="Judul checklist troubleshooting"
-                className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--text-primary)] focus:outline-none"
+                ariaLabel="Judul checklist troubleshooting"
+                className="min-w-0 flex-1 text-sm font-semibold text-[var(--text-primary)]"
               />
             ) : (
-              <h4 className="truncate text-sm font-semibold text-[var(--text-primary)]">
+              <h4 className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--text-primary)]">
                 {block.diagnosticTitle || "Checklist Troubleshooting"}
               </h4>
             )}
@@ -1072,20 +1062,18 @@ export function DiagnosticChecklistBlockView({
                     )}
 
                     {isAdmin ? (
-                      <input
+                      <AutoGrowCellTextarea
                         id={`diag-step-title-${step.id}`}
                         name={`diag-step-title-${step.id}`}
-                        type="text"
-                        autoComplete="off"
                         value={step.title}
-                        onChange={(e) => updateStep(step.id, { title: e.target.value })}
+                        onChange={(val) => updateStep(step.id, { title: val })}
                         placeholder="Deskripsi langkah pengecekan..."
-                        aria-label={`Deskripsi langkah ${idx + 1}`}
-                        className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text-primary)] focus:outline-none"
+                        ariaLabel={`Deskripsi langkah ${idx + 1}`}
+                        className="min-w-[160px] flex-1 text-sm text-[var(--text-primary)]"
                       />
                     ) : (
                       <span
-                        className={`text-sm ${
+                        className={`min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-snug ${
                           isDone
                             ? "text-[var(--text-secondary)] line-through"
                             : "text-[var(--text-primary)]"
@@ -1097,22 +1085,20 @@ export function DiagnosticChecklistBlockView({
                   </div>
 
                   {(isAdmin || step.command.trim()) && (
-                    <div className="flex items-center gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5">
-                      <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                    <div className="flex items-start gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5">
+                      <Terminal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
                       {isAdmin ? (
-                        <input
+                        <AutoGrowCellTextarea
                           id={`diag-step-cmd-${step.id}`}
                           name={`diag-step-cmd-${step.id}`}
-                          type="text"
-                          autoComplete="off"
                           value={step.command}
-                          onChange={(e) => updateStep(step.id, { command: e.target.value })}
+                          onChange={(val) => updateStep(step.id, { command: val })}
                           placeholder="Perintah uji cepat (mis. ping 192.168.10.1)"
-                          aria-label={`Perintah uji langkah ${idx + 1}`}
-                          className="font-code min-w-0 flex-1 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+                          ariaLabel={`Perintah uji langkah ${idx + 1}`}
+                          className="font-code min-w-0 flex-1 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55"
                         />
                       ) : (
-                        <code className="font-code min-w-0 flex-1 truncate text-xs text-[var(--text-primary)]">
+                        <code className="font-code min-w-0 flex-1 whitespace-pre-wrap break-all sm:break-words [overflow-wrap:anywhere] text-xs leading-snug text-[var(--text-primary)]">
                           {step.command}
                         </code>
                       )}

@@ -16,6 +16,7 @@ import type {
   MikrotikWinboxData,
 } from "@/types/workspace";
 import { HighlightedCodeSurface } from "@/components/editor/CodeBlockView";
+import { AutoGrowCellTextarea } from "@/components/editor/SpecialBlocks";
 
 function splitWinboxBreadcrumbs(pathText: string): string[] {
   return pathText
@@ -125,19 +126,17 @@ export const MikrotikBlockView = memo(function MikrotikBlockView({
             <span>WinBox</span>
           </span>
           {isAdmin ? (
-            <input
+            <AutoGrowCellTextarea
               id={`mk-title-${block.id}`}
               name={`mk-title-${block.id}`}
-              type="text"
-              autoComplete="off"
               value={data.title}
-              onChange={(e) => updateData({ title: e.target.value })}
+              onChange={(val) => updateData({ title: val })}
               placeholder="Judul konfigurasi MikroTik (mis. NAT Masquerade)..."
-              aria-label="Judul konfigurasi MikroTik"
-              className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none"
+              ariaLabel="Judul konfigurasi MikroTik"
+              className="min-w-0 flex-1 text-sm font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55"
             />
           ) : (
-            <h4 className="min-w-0 flex-1 break-words text-sm font-semibold text-[var(--text-primary)]">
+            <h4 className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--text-primary)]">
               {data.title.trim() || "Konfigurasi MikroTik WinBox"}
             </h4>
           )}
@@ -155,9 +154,9 @@ export const MikrotikBlockView = memo(function MikrotikBlockView({
               className="flex flex-wrap items-center gap-1"
             >
               {breadcrumbs.map((step, idx) => (
-                <li key={`${idx}-${step}`} className="inline-flex items-center gap-1">
+                <li key={`${idx}-${step}`} className="inline-flex max-w-full min-w-0 items-center gap-1">
                   <span
-                    className={`inline-flex max-w-full items-center break-words rounded-[5px] border px-2 py-0.5 text-xs font-medium ${
+                    className={`inline-flex max-w-full items-center whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-[5px] border px-2 py-0.5 text-xs font-medium leading-snug ${
                       idx === breadcrumbs.length - 1
                         ? "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent)]"
                         : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
@@ -182,16 +181,14 @@ export const MikrotikBlockView = memo(function MikrotikBlockView({
           ) : null}
 
           {isAdmin && (
-            <input
+            <AutoGrowCellTextarea
               id={`mk-path-${block.id}`}
               name={`mk-path-${block.id}`}
-              type="text"
-              autoComplete="off"
               value={data.winboxPath}
-              onChange={(e) => updateData({ winboxPath: e.target.value })}
+              onChange={(val) => updateData({ winboxPath: val })}
               placeholder="IP -> Firewall -> NAT -> (+) Add New"
-              aria-label="Jalur menu WinBox (pisahkan dengan ->)"
-              className="mt-2 block w-full rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-code text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:border-[var(--accent)] focus:outline-none"
+              ariaLabel="Jalur menu WinBox (pisahkan dengan ->)"
+              className="mt-2 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-code text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:border-[var(--accent)]"
             />
           )}
         </div>
@@ -215,49 +212,58 @@ export const MikrotikBlockView = memo(function MikrotikBlockView({
             </div>
 
             {data.params.length > 0 && (
-              <div className="overflow-x-auto rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                <table
-                  className={`w-full table-fixed border-collapse text-left text-xs ${
-                    isAdmin ? "min-w-[440px] sm:min-w-0" : ""
-                  }`}
-                >
+              <div className="w-full max-w-full overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                <table className="w-full table-fixed border-collapse text-left text-xs">
+                  <colgroup>
+                    {isAdmin ? (
+                      <>
+                        <col style={{ width: "calc((100% - 34px) * 0.18)" }} />
+                        <col style={{ width: "calc((100% - 34px) * 0.28)" }} />
+                        <col style={{ width: "calc((100% - 34px) * 0.54)" }} />
+                        <col style={{ width: "34px" }} />
+                      </>
+                    ) : hasAnyTab ? (
+                      <>
+                        <col style={{ width: "18%" }} />
+                        <col style={{ width: "28%" }} />
+                        <col style={{ width: "54%" }} />
+                      </>
+                    ) : (
+                      <>
+                        <col style={{ width: "34%" }} />
+                        <col style={{ width: "66%" }} />
+                      </>
+                    )}
+                  </colgroup>
                   <thead>
                     <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 text-[11px] text-[var(--text-secondary)]">
                       {(isAdmin || hasAnyTab) && (
-                        <th className="w-[24%] px-2.5 py-1.5 font-medium">Tab</th>
+                        <th className="px-2 py-1.5 font-medium sm:px-2.5">Tab</th>
                       )}
-                      <th
-                        className={`${
-                          isAdmin || hasAnyTab ? "w-[34%]" : "w-[42%]"
-                        } px-2.5 py-1.5 font-medium`}
-                      >
+                      <th className="px-2 py-1.5 font-medium sm:px-2.5">
                         Field / Parameter
                       </th>
-                      <th className="px-2.5 py-1.5 font-medium">Nilai</th>
-                      {isAdmin && <th className="w-9 px-1 py-1.5" aria-label="Aksi" />}
+                      <th className="px-2 py-1.5 font-medium sm:px-2.5">Nilai</th>
+                      {isAdmin && <th className="px-1 py-1.5" aria-label="Aksi" />}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
                     {data.params.map((row) => (
                       <tr key={row.id}>
                         {(isAdmin || hasAnyTab) && (
-                          <td className="px-2 py-1.5 align-middle break-words [overflow-wrap:anywhere]">
+                          <td className="px-2 py-2 align-top whitespace-pre-wrap break-words [overflow-wrap:anywhere] sm:px-2.5">
                             {isAdmin ? (
-                              <input
+                              <AutoGrowCellTextarea
                                 id={`mk-tab-${row.id}`}
                                 name={`mk-tab-${row.id}`}
-                                type="text"
-                                autoComplete="off"
                                 value={row.tab ?? ""}
-                                onChange={(e) =>
-                                  updateParam(row.id, { tab: e.target.value })
-                                }
+                                onChange={(val) => updateParam(row.id, { tab: val })}
                                 placeholder="General"
-                                aria-label="Nama tab WinBox"
-                                className="w-full rounded-[4px] bg-transparent px-1 py-0.5 text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/45 focus:bg-[var(--bg-surface)] focus:text-[var(--text-primary)] focus:outline-none"
+                                ariaLabel="Nama tab WinBox"
+                                className="rounded-[4px] px-1 py-0.5 text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-secondary)]/45 focus:bg-[var(--bg-surface)] focus:text-[var(--text-primary)]"
                               />
                             ) : row.tab?.trim() ? (
-                              <span className="inline-block rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                              <span className="inline-block max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] font-medium leading-snug text-[var(--text-secondary)]">
                                 {row.tab}
                               </span>
                             ) : (
@@ -265,52 +271,48 @@ export const MikrotikBlockView = memo(function MikrotikBlockView({
                             )}
                           </td>
                         )}
-                        <td className="px-2 py-1.5 align-middle font-medium text-[var(--text-primary)] break-words [overflow-wrap:anywhere]">
+                        <td className="px-2 py-2 align-top font-medium text-[var(--text-primary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere] sm:px-2.5">
                           {isAdmin ? (
-                            <input
+                            <AutoGrowCellTextarea
                               id={`mk-field-${row.id}`}
                               name={`mk-field-${row.id}`}
-                              type="text"
-                              autoComplete="off"
                               value={row.field}
-                              onChange={(e) =>
-                                updateParam(row.id, { field: e.target.value })
-                              }
+                              onChange={(val) => updateParam(row.id, { field: val })}
                               placeholder="Out. Interface"
-                              aria-label="Nama parameter"
-                              className="w-full rounded-[4px] bg-transparent px-1 py-0.5 text-xs font-medium text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/45 focus:bg-[var(--bg-surface)] focus:outline-none"
+                              ariaLabel="Nama parameter"
+                              className="rounded-[4px] px-1 py-0.5 text-xs font-medium text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/45 focus:bg-[var(--bg-surface)]"
                             />
                           ) : (
-                            row.field || "-"
+                            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug">
+                              {row.field || "-"}
+                            </div>
                           )}
                         </td>
-                        <td className="px-2 py-1.5 align-middle font-code text-[var(--text-primary)] break-words [overflow-wrap:anywhere]">
+                        <td className="px-2 py-2 align-top font-code text-[var(--text-primary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere] sm:px-2.5">
                           {isAdmin ? (
-                            <input
+                            <AutoGrowCellTextarea
                               id={`mk-val-${row.id}`}
                               name={`mk-val-${row.id}`}
-                              type="text"
-                              autoComplete="off"
                               value={row.value}
-                              onChange={(e) =>
-                                updateParam(row.id, { value: e.target.value })
-                              }
+                              onChange={(val) => updateParam(row.id, { value: val })}
                               placeholder="ether1"
-                              aria-label="Nilai parameter"
-                              className="w-full rounded-[4px] bg-transparent px-1 py-0.5 font-code text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/45 focus:bg-[var(--bg-surface)] focus:outline-none"
+                              ariaLabel="Nilai parameter"
+                              className="rounded-[4px] px-1 py-0.5 font-code text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/45 focus:bg-[var(--bg-surface)]"
                             />
                           ) : (
-                            row.value || "-"
+                            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug">
+                              {row.value || "-"}
+                            </div>
                           )}
                         </td>
                         {isAdmin && (
-                          <td className="px-1 py-1.5 text-center align-middle">
+                          <td className="px-1 py-1.5 text-center align-top">
                             <button
                               type="button"
                               onClick={() => removeParamRow(row.id)}
                               aria-label={`Hapus parameter ${row.field || "ini"}`}
                               title="Hapus baris"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] sm:h-6 sm:w-6 sm:rounded-[4px]"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] sm:h-6 sm:w-6 sm:rounded-[4px]"
                             >
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                             </button>

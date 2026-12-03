@@ -9,6 +9,7 @@ import type {
 } from "@/types/workspace";
 import { HighlightedCodeSurface } from "@/components/editor/CodeBlockView";
 import { InlineText } from "@/components/editor/InlineText";
+import { AutoGrowCellTextarea } from "@/components/editor/SpecialBlocks";
 
 type PlatformKey = keyof MultiPlatformSnippets;
 
@@ -222,19 +223,17 @@ export const LabStepBlockView = memo(function LabStepBlockView({
         </span>
 
         {isAdmin ? (
-          <input
+          <AutoGrowCellTextarea
             id={`lab-step-title-${block.id}`}
             name={`lab-step-title-${block.id}`}
-            type="text"
-            autoComplete="off"
             value={block.title ?? ""}
-            onChange={(e) => onChange({ title: e.target.value })}
+            onChange={(val) => onChange({ title: val })}
             placeholder="Judul langkah praktikum (mis. Konfigurasi IP Interface)..."
-            aria-label={`Judul ${stepBadge}`}
-            className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 focus:outline-none sm:text-[15px]"
+            ariaLabel={`Judul ${stepBadge}`}
+            className="min-w-0 flex-1 text-sm font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/55 sm:text-[15px]"
           />
         ) : (
-          <h4 className="min-w-0 flex-1 break-words text-sm font-semibold text-[var(--text-primary)] sm:text-[15px]">
+          <h4 className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--text-primary)] sm:text-[15px]">
             {block.title?.trim() || stepBadge}
           </h4>
         )}

@@ -75,6 +75,7 @@ import {
 } from "@/components/editor/NetworkBlocks";
 import { MikrotikBlockView } from "@/components/editor/MikrotikBlockView";
 import {
+  AutoGrowCellTextarea,
   BookmarkBlockView,
   CodeBlockView,
   computeSmartTablePatch,
@@ -1849,16 +1850,14 @@ export function BlockEditor({
                       </button>
 
                       {isAdmin ? (
-                        <input
+                        <AutoGrowCellTextarea
                           id={`toggle-summary-${block.id}`}
                           name={`toggle-summary-${block.id}`}
-                          type="text"
-                          autoComplete="off"
                           value={block.summary ?? ""}
-                          onChange={(e) => updateBlock(block.id, { summary: e.target.value })}
+                          onChange={(val) => updateBlock(block.id, { summary: val })}
                           placeholder="Judul toggle / soal..."
-                          aria-label="Judul toggle"
-                          className="min-w-0 flex-1 bg-transparent text-sm font-medium text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:outline-none"
+                          ariaLabel="Judul toggle"
+                          className="min-w-0 flex-1 text-sm font-medium text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60"
                         />
                       ) : (
                         <button
@@ -1866,7 +1865,7 @@ export function BlockEditor({
                           onClick={() =>
                             setToggleOpenState(block.id, !(block.open ?? true))
                           }
-                          className="min-w-0 flex-1 text-left text-sm font-medium text-[var(--text-primary)]"
+                          className="min-w-0 flex-1 whitespace-pre-wrap break-words text-left text-sm font-medium leading-snug text-[var(--text-primary)]"
                         >
                           {block.summary || "Detail"}
                         </button>
@@ -1920,22 +1919,20 @@ export function BlockEditor({
                           className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent)]"
                         />
                         {isAdmin ? (
-                          <input
+                          <AutoGrowCellTextarea
                             id={`todo-text-${item.id}`}
                             name={`todo-text-${item.id}`}
-                            type="text"
-                            autoComplete="off"
-                            aria-label={`Teks tugas ${itemIdx + 1}`}
+                            ariaLabel={`Teks tugas ${itemIdx + 1}`}
                             value={item.text}
                             placeholder="Tulis tugas..."
-                            onChange={(e) => {
+                            onChange={(val) => {
                               const nextItems = (block.items ?? []).map((it) =>
-                                it.id === item.id ? { ...it, text: e.target.value } : it
+                                it.id === item.id ? { ...it, text: val } : it
                               );
                               updateBlock(block.id, { items: nextItems });
                             }}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter") {
+                              if (e.key === "Enter" && !e.shiftKey) {
                                 e.preventDefault();
                                 const added = {
                                   id: crypto.randomUUID(),
@@ -1957,7 +1954,7 @@ export function BlockEditor({
                                 else updateBlock(block.id, { items: cur });
                               }
                             }}
-                            className={`flex-1 bg-transparent text-sm focus:outline-none ${
+                            className={`min-w-0 flex-1 text-sm ${
                               item.checked
                                 ? "text-[var(--text-secondary)] line-through"
                                 : "text-[var(--text-primary)]"
@@ -1965,7 +1962,7 @@ export function BlockEditor({
                           />
                         ) : (
                           <span
-                            className={`text-sm ${
+                            className={`min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-snug ${
                               item.checked
                                 ? "text-[var(--text-secondary)] line-through"
                                 : "text-[var(--text-primary)]"

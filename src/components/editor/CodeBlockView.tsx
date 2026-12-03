@@ -158,7 +158,9 @@ export const HighlightedCodeSurface = memo(function HighlightedCodeSurface({
           <pre
             aria-hidden={isAdmin ? "true" : undefined}
             className={`font-code m-0 text-[13px] leading-[22px] text-[#f1ede4] ${
-              wordWrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"
+              wordWrap
+                ? "whitespace-pre-wrap break-all sm:break-words [overflow-wrap:anywhere]"
+                : "whitespace-pre"
             }`}
           >
             {code.length === 0 ? (
@@ -202,7 +204,9 @@ export const HighlightedCodeSurface = memo(function HighlightedCodeSurface({
               onKeyDown={handleTabKey}
               aria-label={ariaLabel}
               className={`font-code absolute inset-0 h-full w-full resize-none overflow-hidden bg-transparent px-3.5 py-3 text-[13px] leading-[22px] text-transparent caret-[#f1ede4] selection:bg-white/20 focus:outline-none ${
-                wordWrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"
+                wordWrap
+                  ? "whitespace-pre-wrap break-all sm:break-words [overflow-wrap:anywhere]"
+                  : "whitespace-pre"
               }`}
             />
           )}
