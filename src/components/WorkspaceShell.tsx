@@ -127,7 +127,6 @@ import { PageDisplayMenu } from "@/components/PageDisplayMenu";
 import { PageIcon } from "@/components/PageIcon";
 import { PageProperties } from "@/components/PageProperties";
 import { TopPillToast } from "@/components/TopPillToast";
-import { SmoothMarqueeText } from "@/components/ui/SmoothMarqueeText";
 
 const CHUNK_RELOAD_KEY = "cloudnote_chunk_reload_at";
 
@@ -238,6 +237,10 @@ const SidePeekDrawer = dynamic(
   () => import("@/components/SidePeekDrawer").then((m) => m.SidePeekDrawer),
   { ssr: false }
 );
+const StorageUsageModal = dynamic(
+  () => import("@/components/StorageUsageModal").then((m) => m.StorageUsageModal),
+  { ssr: false }
+);
 const TrashModal = dynamic(
   () => import("@/components/TrashModal").then((m) => m.TrashModal),
   { ssr: false }
@@ -294,6 +297,7 @@ export function WorkspaceShell() {
     | null
   >(null);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
+  const [storageUsageModalOpen, setStorageUsageModalOpen] = useState(false);
   const [toolsModalOpen, setToolsModalOpen] = useState(false);
   const [sidePeekPage, setSidePeekPage] = useState<WorkspacePage | null>(null);
   const [transferProgress, setTransferProgress] = useState<{
@@ -2737,7 +2741,9 @@ export function WorkspaceShell() {
                       fallback={activePageIsFolder ? "folder" : "file"}
                       className="h-3.5 w-3.5 shrink-0"
                     />
-                    <SmoothMarqueeText text={activePage.title} className="min-w-0" />
+                    <span className="max-w-[140px] truncate sm:max-w-[240px]">
+                      {activePage.title}
+                    </span>
                   </span>
                 </nav>
               </>
@@ -3097,6 +3103,11 @@ export function WorkspaceShell() {
               onMoveToTrash={
                 activePage ? () => void handleMoveToTrash(activePage) : undefined
               }
+              onOpenStorageUsage={
+                auth.role === "admin"
+                  ? () => setStorageUsageModalOpen(true)
+                  : undefined
+              }
               onOpenTrash={() => setTrashModalOpen(true)}
               onResetLocalMarks={() => void handleResetLocalMarks()}
             />
@@ -3213,23 +3224,22 @@ export function WorkspaceShell() {
                   className="font-editorial w-full bg-transparent text-2xl font-semibold leading-tight text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none sm:text-3xl md:text-4xl"
                 />
               ) : effectiveRole === "admin" ? (
-                <h1 className="min-w-0 font-editorial text-2xl font-semibold leading-tight text-[var(--text-primary)] sm:text-3xl md:text-4xl">
+                <h1 className="min-w-0 font-editorial text-xl font-semibold leading-snug text-[var(--text-primary)] sm:text-3xl">
                   <button
                     type="button"
                     onClick={() => setIsEditingTitle(true)}
                     aria-label="Klik untuk mengedit judul halaman"
                     title="Klik untuk mengedit judul"
-                    className="block w-full min-w-0 rounded-[4px] text-left transition-colors hover:text-[var(--accent)] focus-visible:outline-none"
+                    className="block w-full min-w-0 whitespace-normal break-words rounded-[4px] text-left leading-snug transition-colors hover:text-[var(--accent)] focus-visible:outline-none"
                   >
-                    <SmoothMarqueeText
-                      text={activePage.title || "Judul tanpa nama"}
-                      className={!activePage.title ? "text-[var(--text-secondary)]" : ""}
-                    />
+                    <span className={!activePage.title ? "text-[var(--text-secondary)]" : ""}>
+                      {activePage.title || "Judul tanpa nama"}
+                    </span>
                   </button>
                 </h1>
               ) : (
-                <h1 className="min-w-0 font-editorial text-2xl font-semibold leading-tight text-[var(--text-primary)] sm:text-3xl md:text-4xl">
-                  <SmoothMarqueeText text={activePage.title} />
+                <h1 className="min-w-0 whitespace-normal break-words font-editorial text-xl font-semibold leading-snug text-[var(--text-primary)] sm:text-3xl">
+                  {activePage.title}
                 </h1>
               )}
             </div>
@@ -3616,6 +3626,17 @@ export function WorkspaceShell() {
           onRestore={(page) => void handleRestoreFromTrash(page)}
           onDeletePermanent={(page) => void handleDeletePermanent(page)}
           onClose={() => setTrashModalOpen(false)}
+        />
+      )}
+
+      {storageUsageModalOpen && auth.role === "admin" && (
+        <StorageUsageModal
+          open={storageUsageModalOpen}
+          pages={pages}
+          isOffline={isOffline}
+          onHydratePage={ensurePageContentLoaded}
+          onSelectPage={(id) => navigateToPage(id)}
+          onClose={() => setStorageUsageModalOpen(false)}
         />
       )}
 

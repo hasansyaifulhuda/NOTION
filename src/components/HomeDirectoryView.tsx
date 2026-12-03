@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import type { AccessRole, PageMark, WorkspacePage } from "@/types/workspace";
 import { PageIcon } from "@/components/PageIcon";
-import { SmoothMarqueeText } from "@/components/ui/SmoothMarqueeText";
 
 export type HomeTab = "public" | "private";
 
@@ -246,10 +245,9 @@ const FolderRow = memo(function FolderRow({
               fallback="folder"
               className="h-4 w-4 shrink-0 text-[var(--accent)]"
             />
-            <SmoothMarqueeText
-              text={folder.title}
-              className="font-medium"
-            />
+            <span className="line-clamp-2 min-w-0 break-words font-medium leading-snug">
+              {folder.title}
+            </span>
           </button>
 
           <button
