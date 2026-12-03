@@ -102,6 +102,7 @@ import {
   parseBlocksFromPage,
   serializeBlocksToDoc,
 } from "@/lib/blocks";
+import type { ParsedBatchResult } from "@/lib/aiBatchParser";
 import {
   buildExportFilename,
   buildJsonBackup,
@@ -206,6 +207,13 @@ const AiNotesModal = dynamic(
   () => import("@/components/editor/AiNotesModal").then((m) => m.AiNotesModal),
   { ssr: false }
 );
+const AiFolderBatchModal = dynamic(
+  () =>
+    import("@/components/editor/AiFolderBatchModal").then(
+      (m) => m.AiFolderBatchModal
+    ),
+  { ssr: false }
+);
 const CommandPalette = dynamic(
   () => import("@/components/CommandPalette").then((m) => m.CommandPalette),
   { ssr: false }
@@ -298,6 +306,7 @@ export function WorkspaceShell() {
     open: boolean;
     afterBlockId: string | null;
   }>({ open: false, afterBlockId: null });
+  const [folderBatchModalOpen, setFolderBatchModalOpen] = useState(false);
   const [addBlockMenuOpen, setAddBlockMenuOpen] = useState(false);
   const addBlockMenuRef = useRef<HTMLDivElement>(null);
 
@@ -1328,6 +1337,206 @@ export function WorkspaceShell() {
       { blocks: nextBlocks },
       `Section "${section.title}" dihapus. Seluruh file di dalamnya tetap aman.`
     );
+  }
+
+  async function handleApplyFolderBatch(parsed: ParsedBatchResult) {
+    if (auth.role !== "admin" || !activePage || !activePageIsFolder) return;
+    if (parsed.items.length === 0) return;
+    if (supabaseReady && isOffline) {
+      setErrorMessage(
+        "Sedang offline. Menerapkan struktur AI ke Supabase membutuhkan koneksi internet."
+      );
+      return;
+    }
+
+    setErrorMessage(null);
+    const hydratedFolder =
+      activePage.content_loaded === false
+        ? (await ensurePageContentLoaded(activePage.id)) ?? activePage
+        : activePage;
+
+    const nextSections: FolderContentSection[] = [
+      ...getFolderContentSections(hydratedFolder),
+    ];
+    const sectionByName = new Map<string, FolderContentSection>();
+    for (const sec of nextSections) {
+      sectionByName.set(sec.title.trim().toLowerCase(), sec);
+    }
+
+    let createdSections = 0;
+    for (const group of parsed.sections) {
+      const cleanName = group.section.trim();
+      if (!cleanName) continue;
+      const key = cleanName.toLowerCase();
+      if (!sectionByName.has(key)) {
+        const created: FolderContentSection = {
+          id: crypto.randomUUID(),
+          title: cleanName,
+        };
+        nextSections.push(created);
+        sectionByName.set(key, created);
+        createdSections += 1;
+      }
+    }
+
+    const touchedPages: WorkspacePage[] = [];
+    const nowIso = new Date().toISOString();
+
+    try {
+      if (createdSections > 0) {
+        const nextFolderBlocks = mergePageDocMeta(hydratedFolder.blocks, {
+          content_sections: nextSections,
+        });
+        const savedFolder = supabaseReady
+          ? await updateRemotePage(hydratedFolder.id, { blocks: nextFolderBlocks })
+          : {
+              ...hydratedFolder,
+              blocks: nextFolderBlocks,
+              updated_at: nowIso,
+              content_loaded: true,
+            };
+        touchedPages.push({ ...savedFolder, content_loaded: true });
+      }
+
+      const existingChildren = pagesRef.current.filter(
+        (p) =>
+          p.parent_id === hydratedFolder.id &&
+          !p.deleted_at &&
+          !isFolderPage(p)
+      );
+      const existingByKey = new Map<string, WorkspacePage>();
+      let maxChildPos = -1;
+      for (const child of existingChildren) {
+        if (child.position > maxChildPos) maxChildPos = child.position;
+        const secId = getItemGroupSectionId(child) ?? "";
+        existingByKey.set(`${secId}::${child.title.trim().toLowerCase()}`, child);
+      }
+
+      let nextFallbackPos = maxChildPos + 1;
+      let createdFiles = 0;
+      let updatedFiles = 0;
+
+      for (const group of parsed.sections) {
+        const cleanSecName = group.section.trim();
+        const targetSectionId = cleanSecName
+          ? sectionByName.get(cleanSecName.toLowerCase())?.id ?? ""
+          : "";
+
+        for (const item of group.items) {
+          const lookupKey = `${targetSectionId}::${item.title.trim().toLowerCase()}`;
+          const existing = existingByKey.get(lookupKey);
+          const contentMd = blocksToPlainText(item.blocks);
+          const targetPosition =
+            item.order !== null
+              ? Math.max(0, Math.round(item.order))
+              : nextFallbackPos++;
+
+          if (existing) {
+            const hydratedExisting =
+              existing.content_loaded === false
+                ? (await ensurePageContentLoaded(existing.id)) ?? existing
+                : existing;
+            const existingMeta = !Array.isArray(hydratedExisting.blocks)
+              ? { ...(hydratedExisting.blocks?.meta ?? {}) }
+              : {};
+            if (targetSectionId) {
+              existingMeta.group_section_id = targetSectionId;
+            } else {
+              delete existingMeta.group_section_id;
+            }
+            const nextDoc = serializeBlocksToDoc(
+              item.blocks,
+              Object.keys(existingMeta).length > 0 ? existingMeta : undefined
+            );
+            const patch = {
+              title: item.title,
+              icon: item.iconSpec,
+              content_md: contentMd,
+              blocks: nextDoc,
+              position: targetPosition,
+            };
+            const saved = supabaseReady
+              ? await updateRemotePage(hydratedExisting.id, patch)
+              : {
+                  ...hydratedExisting,
+                  ...patch,
+                  updated_at: new Date().toISOString(),
+                  content_loaded: true,
+                };
+            const savedWithLoaded = { ...saved, content_loaded: true };
+            touchedPages.push(savedWithLoaded);
+            existingByKey.set(lookupKey, savedWithLoaded);
+            updatedFiles += 1;
+          } else {
+            const nextDoc = serializeBlocksToDoc(
+              item.blocks,
+              targetSectionId ? { group_section_id: targetSectionId } : undefined
+            );
+            const draft = {
+              id: crypto.randomUUID(),
+              parent_id: hydratedFolder.id,
+              slug: buildSlug(item.title),
+              title: item.title,
+              icon: item.iconSpec,
+              cover_url: null,
+              content_md: contentMd,
+              blocks: nextDoc,
+              position: targetPosition,
+              is_published: hydratedFolder.is_published,
+              deleted_at: null,
+            };
+            const created = supabaseReady
+              ? await createRemotePage(draft)
+              : {
+                  ...draft,
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                  content_loaded: true,
+                };
+            const createdWithLoaded = { ...created, content_loaded: true };
+            touchedPages.push(createdWithLoaded);
+            existingByKey.set(lookupKey, createdWithLoaded);
+            createdFiles += 1;
+          }
+        }
+      }
+
+      const summaryParts: string[] = [];
+      if (createdFiles > 0) summaryParts.push(`${createdFiles} file dibuat`);
+      if (updatedFiles > 0) summaryParts.push(`${updatedFiles} file diperbarui`);
+      if (createdSections > 0) summaryParts.push(`${createdSections} section baru`);
+      setSyncMessage(
+        `Struktur AI diterapkan di "${hydratedFolder.title}": ${summaryParts.join(", ")}.`
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Gagal menerapkan struktur batch AI ke folder."
+      );
+      throw error;
+    } finally {
+      if (touchedPages.length > 0) {
+        try {
+          await upsertCachedPages(touchedPages);
+        } catch {
+          // Local cache write failure should not mask primary operation result.
+        }
+        const touchedById = new Map(touchedPages.map((p) => [p.id, p]));
+        setPages((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const merged = prev.map((p) => touchedById.get(p.id) ?? p);
+          for (const page of touchedPages) {
+            if (!existingIds.has(page.id)) {
+              merged.push(page);
+            }
+          }
+          pagesRef.current = merged;
+          saveOfflinePagesSnapshot(merged);
+          return merged;
+        });
+      }
+    }
   }
 
   async function handleRestoreBackupPages(
@@ -3102,6 +3311,18 @@ export function WorkspaceShell() {
                         />
                         <span>New Section</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setFolderBatchModalOpen(true)}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-2.5 text-xs font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/15"
+                      >
+                        <Sparkles
+                          className="h-3.5 w-3.5 shrink-0"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>Tempel Struktur AI</span>
+                      </button>
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -3530,6 +3751,19 @@ export function WorkspaceShell() {
             );
           }}
           onClose={() => setAiNotesModal({ open: false, afterBlockId: null })}
+        />
+      )}
+
+      {folderBatchModalOpen && activePage && activePageIsFolder && (
+        <AiFolderBatchModal
+          open={folderBatchModalOpen}
+          folderTitle={activePage.title}
+          existingSections={getFolderContentSections(activePage)}
+          existingChildren={pages.filter(
+            (p) => p.parent_id === activePage.id && !p.deleted_at
+          )}
+          onApplyBatch={handleApplyFolderBatch}
+          onClose={() => setFolderBatchModalOpen(false)}
         />
       )}
 
