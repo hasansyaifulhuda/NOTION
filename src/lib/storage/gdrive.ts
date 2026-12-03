@@ -8,7 +8,9 @@ import {
 import { isSupabaseConfigured } from "@/lib/storage/supabase";
 import type {
   BackupSnapshot,
+  DevicePreference,
   ExportScope,
+  PageMark,
   TiptapDocument,
   WorkspacePage,
 } from "@/types/workspace";
@@ -233,7 +235,12 @@ export function buildExportFilename(
 
 export function buildJsonBackup(
   pages: WorkspacePage[],
-  options?: { scope?: ExportScope; rootTitle?: string }
+  options?: {
+    scope?: ExportScope;
+    rootTitle?: string;
+    pageMarks?: PageMark[];
+    preferences?: DevicePreference[];
+  }
 ): string {
   const scope: ExportScope = options?.scope ?? "workspace";
   const exportedPages = pages.map((page) => {
@@ -275,6 +282,12 @@ export function buildJsonBackup(
     total_pages: exportedPages.length,
     exported_at: new Date().toISOString(),
     pages: exportedPages,
+    ...(options?.pageMarks && options.pageMarks.length > 0
+      ? { page_marks: options.pageMarks }
+      : {}),
+    ...(options?.preferences && options.preferences.length > 0
+      ? { preferences: options.preferences }
+      : {}),
   };
   return JSON.stringify(snapshot, null, 2);
 }
@@ -379,6 +392,8 @@ export function parseBackupSnapshotFull(rawJson: string): {
   scope?: ExportScope;
   rootTitle?: string;
   pages: WorkspacePage[];
+  pageMarks: PageMark[];
+  preferences: DevicePreference[];
 } {
   if (rawJson.length > MAX_BACKUP_BYTES) {
     throw new Error("Ukuran file backup melebihi batas aman (maksimal 10 MB).");
@@ -407,6 +422,23 @@ export function parseBackupSnapshotFull(rawJson: string): {
       ? parsed.export_scope
       : undefined;
 
+  const pageMarks: PageMark[] = Array.isArray(parsed.page_marks)
+    ? parsed.page_marks.filter(
+        (m): m is PageMark =>
+          Boolean(m) && typeof m === "object" && typeof m.page_id === "string" && Boolean(m.page_id)
+      )
+    : [];
+
+  const preferences: DevicePreference[] = Array.isArray(parsed.preferences)
+    ? parsed.preferences.filter(
+        (pref): pref is DevicePreference =>
+          Boolean(pref) &&
+          typeof pref === "object" &&
+          typeof pref.key === "string" &&
+          typeof pref.value === "string"
+      )
+    : [];
+
   return {
     scope,
     rootTitle:
@@ -414,6 +446,8 @@ export function parseBackupSnapshotFull(rawJson: string): {
         ? parsed.root_title.trim()
         : undefined,
     pages: parsed.pages.map((entry, index) => validateRestoredPage(entry, index)),
+    pageMarks,
+    preferences,
   };
 }
 

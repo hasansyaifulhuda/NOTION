@@ -352,6 +352,51 @@ export async function createRemotePage(
   return { ...(data as WorkspacePage), content_loaded: true };
 }
 
+export async function upsertRemotePage(
+  page: Omit<WorkspacePage, "created_at" | "updated_at">
+): Promise<WorkspacePage> {
+  const client = await requireAuthenticatedClient();
+  const { content_loaded: _ignored, ...dbFields } = page as WorkspacePage;
+  void _ignored;
+  const safeBlocks = Array.isArray(page.blocks)
+    ? page.blocks
+    : sanitizeTiptapDocument(page.blocks);
+
+  const attemptUpsert = async (slugValue: string) =>
+    withNetworkRetry(async () => {
+      const req = createTimeoutController();
+      try {
+        return await client
+          .from("pages")
+          .upsert({ ...dbFields, slug: slugValue, blocks: safeBlocks }, { onConflict: "id" })
+          .select(PAGE_COLUMNS)
+          .abortSignal(req.signal)
+          .single();
+      } finally {
+        req.cleanup();
+      }
+    });
+
+  let { data, error } = await attemptUpsert(dbFields.slug);
+
+  // If another page ID already owns this slug, retry once with a collision-safe suffix.
+  if (
+    error &&
+    (error.code === "23505" ||
+      error.message.toLowerCase().includes("duplicate") ||
+      error.message.toLowerCase().includes("slug"))
+  ) {
+    const fallbackSlug = `${dbFields.slug.slice(0, 48)}-${dbFields.id.slice(0, 6).toLowerCase()}`;
+    ({ data, error } = await attemptUpsert(fallbackSlug));
+  }
+
+  if (error || !data) {
+    throw new Error(`Gagal memulihkan halaman "${dbFields.title}": ${error?.message ?? "Unknown"}`);
+  }
+
+  return { ...(data as WorkspacePage), content_loaded: true };
+}
+
 export async function updateRemotePage(
   id: string,
   patch: Partial<

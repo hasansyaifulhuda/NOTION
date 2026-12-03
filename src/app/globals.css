@@ -103,6 +103,15 @@
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
+.shanz-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.shanz-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Tiptap / ProseMirror editorial typography */
 .shanz-prose.ProseMirror {
   outline: none;

@@ -51,7 +51,6 @@ interface PageDisplayMenuProps {
   onClearAllBlocks?: () => void;
   onDuplicatePage?: () => void;
   onMoveToTrash?: () => void;
-  onOpenBackup: () => void;
   onOpenTrash: () => void;
   onResetLocalMarks: () => void;
 }
@@ -97,7 +96,6 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
   onClearAllBlocks,
   onDuplicatePage,
   onMoveToTrash,
-  onOpenBackup,
   onOpenTrash,
   onResetLocalMarks,
 }: PageDisplayMenuProps) {
@@ -478,37 +476,35 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
               </button>
             )}
 
-            {role === "admin" && (
-              <>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => runAndClose(onOpenBackup)}
-                  className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
-                >
-                  <Upload className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
-                  <span>
-                    {hasActivePage ? "Kelola Backup Workspace" : "Import / Restore JSON"}
-                  </span>
-                </button>
+            {!hasActivePage && role === "admin" && onImportContextJson && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAndClose(onImportContextJson)}
+                className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+              >
+                <Upload className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Import / Restore Semua JSON</span>
+              </button>
+            )}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => runAndClose(onOpenTrash)}
-                  className="flex min-h-[42px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
-                >
-                  <span className="flex items-center gap-2">
-                    <Trash2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
-                    <span>Sampah</span>
+            {role === "admin" && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAndClose(onOpenTrash)}
+                className="flex min-h-[42px] w-full items-center justify-between rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+              >
+                <span className="flex items-center gap-2">
+                  <Trash2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Sampah</span>
+                </span>
+                {trashCount > 0 && (
+                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
+                    {trashCount}
                   </span>
-                  {trashCount > 0 && (
-                    <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-                      {trashCount}
-                    </span>
-                  )}
-                </button>
-              </>
+                )}
+              </button>
             )}
 
             <button

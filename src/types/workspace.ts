@@ -250,4 +250,6 @@ export interface BackupSnapshot {
   root_title?: string;
   total_pages?: number;
   pages: WorkspacePage[];
+  page_marks?: PageMark[];
+  preferences?: DevicePreference[];
 }

@@ -46,12 +46,14 @@ import {
 } from "@/lib/auth";
 import {
   createDefaultPageMark,
+  getAllDevicePreferences,
   getAllPageMarks,
   getCachedPages,
   getDevicePreference,
   mergeRemotePageSummaries,
   removeCachedPage,
   replaceCachedPages,
+  replacePageMarksAndPreferences,
   resetAllDeviceMarks,
   setDevicePreference,
   upsertCachedPage,
@@ -63,12 +65,12 @@ import {
   createRemotePage,
   deleteRemotePagePermanently,
   fetchRemotePageContent,
-  fetchRemotePages,
   fetchRemotePageSummaries,
   getSupabaseClient,
   isSupabaseConfigured,
   updateRemotePage,
   updateRemotePagesPublishState,
+  upsertRemotePage,
 } from "@/lib/storage/supabase";
 import type {
   AccessRole,
@@ -124,6 +126,7 @@ import { PageDisplayMenu } from "@/components/PageDisplayMenu";
 import { PageIcon } from "@/components/PageIcon";
 import { PageProperties } from "@/components/PageProperties";
 import { TopPillToast } from "@/components/TopPillToast";
+import { SmoothMarqueeText } from "@/components/ui/SmoothMarqueeText";
 
 const CHUNK_RELOAD_KEY = "cloudnote_chunk_reload_at";
 
@@ -201,10 +204,6 @@ const AdminLoginModal = dynamic(
 );
 const AiNotesModal = dynamic(
   () => import("@/components/editor/AiNotesModal").then((m) => m.AiNotesModal),
-  { ssr: false }
-);
-const BackupModal = dynamic(
-  () => import("@/components/BackupModal").then((m) => m.BackupModal),
   { ssr: false }
 );
 const CommandPalette = dynamic(
@@ -286,10 +285,15 @@ export function WorkspaceShell() {
     | { mode: "edit"; section: FolderContentSection }
     | null
   >(null);
-  const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [toolsModalOpen, setToolsModalOpen] = useState(false);
   const [sidePeekPage, setSidePeekPage] = useState<WorkspacePage | null>(null);
+  const [transferProgress, setTransferProgress] = useState<{
+    mode: "export" | "import";
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
   const [aiNotesModal, setAiNotesModal] = useState<{
     open: boolean;
     afterBlockId: string | null;
@@ -315,9 +319,11 @@ export function WorkspaceShell() {
   const [loadingContentPageId, setLoadingContentPageId] = useState<string | null>(null);
   const [failedContentPageId, setFailedContentPageId] = useState<string | null>(null);
   const [editorRevision, setEditorRevision] = useState(0);
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const contextJsonInputRef = useRef<HTMLInputElement>(null);
+  const inFlightTransferRef = useRef(false);
   const readingBarRef = useRef<HTMLDivElement>(null);
   const inFlightPublishIdsRef = useRef<Set<string>>(new Set());
   const lastSyncAtRef = useRef(0);
@@ -463,22 +469,6 @@ export function WorkspaceShell() {
     },
     []
   );
-
-  const ensureAllPagesLoaded = useCallback(async (): Promise<WorkspacePage[]> => {
-    const hasUnloaded = pagesRef.current.some((p) => p.content_loaded === false);
-    if (
-      !hasUnloaded ||
-      !isSupabaseConfigured() ||
-      (typeof navigator !== "undefined" && !navigator.onLine)
-    ) {
-      return pagesRef.current;
-    }
-    const fullPages = await fetchRemotePages(authRoleRef.current === "admin");
-    await replaceCachedPages(fullPages);
-    saveOfflinePagesSnapshot(fullPages);
-    setPages(fullPages);
-    return fullPages;
-  }, []);
 
   const syncFromSupabase = useCallback(
     async (includeDrafts: boolean, silent = false) => {
@@ -916,16 +906,31 @@ export function WorkspaceShell() {
   }, [materialModal, pagesById]);
 
   useEffect(() => {
+    setIsEditingTitle(false);
+  }, [activePageId]);
+
+  useEffect(() => {
     if (
       activePage &&
       focusTitleOnIdRef.current === activePage.id &&
       auth.role === "admin"
     ) {
       focusTitleOnIdRef.current = null;
-      titleInputRef.current?.focus();
-      titleInputRef.current?.select();
+      setIsEditingTitle(true);
+      window.requestAnimationFrame(() => {
+        titleInputRef.current?.focus();
+        titleInputRef.current?.select();
+      });
     }
   }, [activePage, auth.role]);
+
+  useEffect(() => {
+    if (isEditingTitle) {
+      window.requestAnimationFrame(() => {
+        titleInputRef.current?.focus();
+      });
+    }
+  }, [isEditingTitle]);
 
   const activeMark: PageMark | null = useMemo(() => {
     if (!activePage) return null;
@@ -1325,53 +1330,109 @@ export function WorkspaceShell() {
     );
   }
 
-  async function handleRestoreBackupPages(restoredPages: WorkspacePage[]) {
+  async function handleRestoreBackupPages(
+    restoredPages: WorkspacePage[],
+    restoredMarks?: PageMark[],
+    restoredPrefs?: Array<{ key: string; value: string; updated_at: string }>
+  ) {
     if (auth.role !== "admin") return;
+    if (inFlightTransferRef.current) return;
+    if (supabaseReady && isOffline) {
+      setErrorMessage("Sedang offline. Restore database ke Supabase membutuhkan koneksi internet.");
+      return;
+    }
+    inFlightTransferRef.current = true;
     setErrorMessage(null);
-    const existingIds = new Set(pagesRef.current.map((p) => p.id));
     try {
-      await replaceCachedPages(restoredPages);
-      pagesRef.current = restoredPages;
-      setPages(restoredPages);
-      saveOfflinePagesSnapshot(restoredPages);
-      if (supabaseReady) {
-        for (const item of restoredPages) {
-          if (existingIds.has(item.id)) {
-            await updateRemotePage(item.id, {
-              parent_id: item.parent_id,
-              title: item.title,
-              icon: item.icon,
-              cover_url: item.cover_url,
-              content_md: item.content_md,
-              blocks: item.blocks,
-              position: item.position,
-              is_published: item.is_published,
-              deleted_at: item.deleted_at,
-            });
-          } else {
-            await createRemotePage({
-              id: item.id,
-              parent_id: item.parent_id,
-              slug: item.slug,
-              title: item.title,
-              icon: item.icon,
-              cover_url: item.cover_url,
-              content_md: item.content_md,
-              blocks: item.blocks,
-              position: item.position,
-              is_published: item.is_published,
-              deleted_at: item.deleted_at,
-            });
-          }
+      // Order ancestors before descendants so parent_id foreign keys succeed on empty databases.
+      const byId = new Map(restoredPages.map((p) => [p.id, p]));
+      const depthCache = new Map<string, number>();
+      const calcDepth = (id: string, seen = new Set<string>()): number => {
+        if (depthCache.has(id)) return depthCache.get(id)!;
+        const node = byId.get(id);
+        if (!node || !node.parent_id || !byId.has(node.parent_id) || seen.has(id)) {
+          depthCache.set(id, 0);
+          return 0;
+        }
+        seen.add(id);
+        const d = 1 + calcDepth(node.parent_id, seen);
+        depthCache.set(id, d);
+        return d;
+      };
+      const ordered = [...restoredPages].sort(
+        (a, b) => calcDepth(a.id) - calcDepth(b.id) || a.position - b.position
+      );
+
+      setTransferProgress({
+        mode: "import",
+        current: 0,
+        total: ordered.length,
+        label: "Menyiapkan pemulihan database...",
+      });
+
+      const finalPages: WorkspacePage[] = [];
+      for (let i = 0; i < ordered.length; i += 1) {
+        const item = ordered[i]!;
+        setTransferProgress({
+          mode: "import",
+          current: i + 1,
+          total: ordered.length,
+          label: item.title,
+        });
+
+        if (supabaseReady) {
+          const saved = await upsertRemotePage({
+            id: item.id,
+            parent_id: item.parent_id,
+            slug: item.slug,
+            title: item.title,
+            icon: item.icon,
+            cover_url: item.cover_url,
+            content_md: item.content_md,
+            blocks: item.blocks,
+            position: item.position,
+            is_published: item.is_published,
+            deleted_at: item.deleted_at,
+          });
+          finalPages.push(saved);
+        } else {
+          finalPages.push({ ...item, content_loaded: true });
         }
       }
-      setSyncMessage(`Berhasil memulihkan ${restoredPages.length} halaman.`);
+
+      await replaceCachedPages(finalPages);
+      pagesRef.current = finalPages;
+      setPages(finalPages);
+      saveOfflinePagesSnapshot(finalPages);
+
+      if (
+        (restoredMarks && restoredMarks.length > 0) ||
+        (restoredPrefs && restoredPrefs.length > 0)
+      ) {
+        await replacePageMarksAndPreferences(
+          restoredMarks ?? [],
+          restoredPrefs ?? []
+        );
+        const reloadedMarks = await getAllPageMarks();
+        setPageMarks(reloadedMarks);
+        const themePref = restoredPrefs?.find((p) => p.key === "theme")?.value;
+        if (themePref === "light" || themePref === "dark") {
+          applyTheme(themePref);
+        }
+      }
+
+      setSyncMessage(
+        `Restore selesai: ${finalPages.length} item database berhasil dipulihkan.`
+      );
     } catch (error) {
       setErrorMessage(
         error instanceof Error
           ? error.message
           : "Sebagian halaman gagal dipulihkan ke Database."
       );
+    } finally {
+      inFlightTransferRef.current = false;
+      setTransferProgress(null);
     }
   }
 
@@ -1815,18 +1876,26 @@ export function WorkspaceShell() {
   }
 
   async function hydratePagesList(
-    targets: WorkspacePage[]
+    targets: WorkspacePage[],
+    onProgress?: (done: number, total: number, label: string) => void
   ): Promise<WorkspacePage[]> {
     const out: WorkspacePage[] = [];
-    const BATCH_SIZE = 5;
-    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+    const total = targets.length;
+    const BATCH_SIZE = 3;
+    let done = 0;
+
+    for (let i = 0; i < total; i += BATCH_SIZE) {
       const slice = targets.slice(i, i + BATCH_SIZE);
       const hydratedBatch = await Promise.all(
-        slice.map(async (page) =>
-          page.content_loaded === false
-            ? (await ensurePageContentLoaded(page.id)) ?? page
-            : page
-        )
+        slice.map(async (page) => {
+          const result =
+            page.content_loaded === false
+              ? (await ensurePageContentLoaded(page.id)) ?? page
+              : page;
+          done += 1;
+          onProgress?.(done, total, result.title);
+          return result;
+        })
       );
       out.push(...hydratedBatch);
     }
@@ -1834,30 +1903,91 @@ export function WorkspaceShell() {
   }
 
   async function handleExportContextJson() {
+    if (inFlightTransferRef.current) return;
+    inFlightTransferRef.current = true;
     setErrorMessage(null);
+
     try {
       if (!activePage) {
-        setSyncMessage("Menyiapkan export lengkap seluruh workspace...");
-        const fullPages = await ensureAllPagesLoaded();
-        const json = buildJsonBackup(fullPages, {
+        setTransferProgress({
+          mode: "export",
+          current: 0,
+          total: Math.max(1, pagesRef.current.length),
+          label: "Mengambil daftar database...",
+        });
+
+        const includeDrafts = authRoleRef.current === "admin";
+        const sourceList =
+          supabaseReady && !isOffline
+            ? await mergeRemotePageSummaries(await fetchRemotePageSummaries(includeDrafts))
+            : pagesRef.current;
+
+        const total = sourceList.length;
+        setTransferProgress({
+          mode: "export",
+          current: 0,
+          total: Math.max(1, total),
+          label: "Mengunduh konten halaman...",
+        });
+
+        const hydratedAll = await hydratePagesList(
+          sourceList,
+          (done, count, title) => {
+            setTransferProgress({
+              mode: "export",
+              current: done,
+              total: count,
+              label: title,
+            });
+          }
+        );
+
+        const [marksMap, preferences] = await Promise.all([
+          getAllPageMarks(),
+          getAllDevicePreferences(),
+        ]);
+
+        await replaceCachedPages(hydratedAll);
+        pagesRef.current = hydratedAll;
+        setPages(hydratedAll);
+        saveOfflinePagesSnapshot(hydratedAll);
+
+        const json = buildJsonBackup(hydratedAll, {
           scope: "workspace",
-          rootTitle: "CLOUDNOTE Workspace",
+          rootTitle: "CLOUDNOTE Full Database",
+          pageMarks: Object.values(marksMap),
+          preferences,
         });
         downloadTextFile(buildExportFilename("workspace"), json, "application/json");
         setSyncMessage(
-          `Export workspace (${fullPages.length} halaman lengkap) berhasil diunduh.`
+          `Export semua database selesai (${hydratedAll.length} item lengkap).`
         );
         return;
       }
 
       if (activePageIsFolder) {
-        setSyncMessage(`Menyiapkan export lengkap folder "${activePage.title}"...`);
         const descendantIds = collectDescendantIds(activePage.id, pagesRef.current);
         const subtreeIds = new Set<string>([activePage.id, ...descendantIds]);
         const subtree = pagesRef.current.filter(
           (item) => subtreeIds.has(item.id) && !item.deleted_at
         );
-        const hydratedSubtree = await hydratePagesList(subtree);
+        setTransferProgress({
+          mode: "export",
+          current: 0,
+          total: Math.max(1, subtree.length),
+          label: activePage.title,
+        });
+        const hydratedSubtree = await hydratePagesList(
+          subtree,
+          (done, count, title) => {
+            setTransferProgress({
+              mode: "export",
+              current: done,
+              total: count,
+              label: title,
+            });
+          }
+        );
         const json = buildJsonBackup(hydratedSubtree, {
           scope: "folder",
           rootTitle: activePage.title,
@@ -1891,6 +2021,9 @@ export function WorkspaceShell() {
       setErrorMessage(
         error instanceof Error ? error.message : "Gagal mengekspor data JSON."
       );
+    } finally {
+      inFlightTransferRef.current = false;
+      setTransferProgress(null);
     }
   }
 
@@ -2063,13 +2196,24 @@ export function WorkspaceShell() {
     setErrorMessage(null);
     try {
       const rawText = await file.text();
-      const { scope, pages: importedPages } = parseBackupSnapshotFull(rawText);
+      const {
+        scope,
+        pages: importedPages,
+        pageMarks: importedMarks,
+        preferences: importedPrefs,
+      } = parseBackupSnapshotFull(rawText);
       const liveImported = importedPages.filter((p) => !p.deleted_at);
+
+      if (!activePage) {
+        await handleRestoreBackupPages(importedPages, importedMarks, importedPrefs);
+        return;
+      }
+
       if (liveImported.length === 0) {
         throw new Error("File JSON tidak berisi halaman aktif untuk diimpor.");
       }
 
-      if (activePage && activePageIsFolder) {
+      if (activePageIsFolder) {
         const count = await importPagesUnderFolder(activePage, liveImported, scope);
         setSyncMessage(
           `Berhasil mengimpor ${count} item ke folder "${activePage.title}".`
@@ -2077,48 +2221,43 @@ export function WorkspaceShell() {
         return;
       }
 
-      if (activePage && !activePageIsFolder) {
-        const contentCandidates = liveImported.filter((p) => !isFolderPage(p));
-        if (liveImported.length === 1 || contentCandidates.length === 1) {
-          const source = contentCandidates[0] ?? liveImported[0]!;
-          let importedBlocks = parseBlocksFromPage(source);
-          if (importedBlocks.length === 0 && (source.content_md ?? "").trim()) {
-            importedBlocks = parseAiMarkdownToBlocks(source.content_md);
-          }
-          const freshBlocks = cloneBlocksWithFreshIds(importedBlocks);
-          const existingMeta = !Array.isArray(activePage.blocks)
-            ? activePage.blocks?.meta
-            : undefined;
-          const nextDoc = serializeBlocksToDoc(freshBlocks, existingMeta);
-          const plainText =
-            blocksToPlainText(freshBlocks) || (source.content_md ?? "").trim();
-
-          await persistAdminPatch(
-            activePage,
-            { blocks: nextDoc, content_md: plainText },
-            `Isi "${activePage.title}" diperbarui dari JSON (${freshBlocks.length} blok).`
-          );
-          setEditorRevision((prev) => prev + 1);
-        } else {
-          const parentFolder = activePage.parent_id
-            ? pagesRef.current.find((p) => p.id === activePage.parent_id) ?? null
-            : null;
-          const count = await importPagesUnderFolder(
-            parentFolder,
-            liveImported,
-            scope,
-            getItemGroupSectionId(activePage)
-          );
-          setSyncMessage(
-            parentFolder
-              ? `Berhasil mengimpor ${count} item ke folder "${parentFolder.title}".`
-              : `Berhasil mengimpor ${count} item ke Beranda.`
-          );
+      const contentCandidates = liveImported.filter((p) => !isFolderPage(p));
+      if (liveImported.length === 1 || contentCandidates.length === 1) {
+        const source = contentCandidates[0] ?? liveImported[0]!;
+        let importedBlocks = parseBlocksFromPage(source);
+        if (importedBlocks.length === 0 && (source.content_md ?? "").trim()) {
+          importedBlocks = parseAiMarkdownToBlocks(source.content_md);
         }
-        return;
-      }
+        const freshBlocks = cloneBlocksWithFreshIds(importedBlocks);
+        const existingMeta = !Array.isArray(activePage.blocks)
+          ? activePage.blocks?.meta
+          : undefined;
+        const nextDoc = serializeBlocksToDoc(freshBlocks, existingMeta);
+        const plainText =
+          blocksToPlainText(freshBlocks) || (source.content_md ?? "").trim();
 
-      await handleRestoreBackupPages(importedPages);
+        await persistAdminPatch(
+          activePage,
+          { blocks: nextDoc, content_md: plainText },
+          `Isi "${activePage.title}" diperbarui dari JSON (${freshBlocks.length} blok).`
+        );
+        setEditorRevision((prev) => prev + 1);
+      } else {
+        const parentFolder = activePage.parent_id
+          ? pagesRef.current.find((p) => p.id === activePage.parent_id) ?? null
+          : null;
+        const count = await importPagesUnderFolder(
+          parentFolder,
+          liveImported,
+          scope,
+          getItemGroupSectionId(activePage)
+        );
+        setSyncMessage(
+          parentFolder
+            ? `Berhasil mengimpor ${count} item ke folder "${parentFolder.title}".`
+            : `Berhasil mengimpor ${count} item ke Beranda.`
+        );
+      }
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Gagal mengimpor file JSON."
@@ -2382,14 +2521,14 @@ export function WorkspaceShell() {
                   <span
                     aria-current="page"
                     title={activePage.title}
-                    className="flex min-h-[34px] min-w-0 max-w-[240px] items-center gap-1.5 px-2 text-xs font-medium text-[var(--text-primary)]"
+                    className="flex min-h-[34px] min-w-0 max-w-[140px] items-center gap-1.5 px-2 text-xs font-medium text-[var(--text-primary)] sm:max-w-[240px]"
                   >
                     <PageIcon
                       icon={activePage.icon}
                       fallback={activePageIsFolder ? "folder" : "file"}
                       className="h-3.5 w-3.5 shrink-0"
                     />
-                    <span className="truncate">{activePage.title}</span>
+                    <SmoothMarqueeText text={activePage.title} className="min-w-0" />
                   </span>
                 </nav>
               </>
@@ -2715,7 +2854,7 @@ export function WorkspaceShell() {
               }
               onExportContextJson={() => void handleExportContextJson()}
               onImportContextJson={
-                activePage && auth.role === "admin"
+                auth.role === "admin"
                   ? () => contextJsonInputRef.current?.click()
                   : undefined
               }
@@ -2749,7 +2888,6 @@ export function WorkspaceShell() {
               onMoveToTrash={
                 activePage ? () => void handleMoveToTrash(activePage) : undefined
               }
-              onOpenBackup={() => setBackupModalOpen(true)}
               onOpenTrash={() => setTrashModalOpen(true)}
               onResetLocalMarks={() => void handleResetLocalMarks()}
             />
@@ -2843,7 +2981,7 @@ export function WorkspaceShell() {
                 </span>
               )}
 
-              {effectiveRole === "admin" ? (
+              {effectiveRole === "admin" && isEditingTitle ? (
                 <input
                   ref={titleInputRef}
                   id={`page-title-${activePage.id}`}
@@ -2854,13 +2992,35 @@ export function WorkspaceShell() {
                   onChange={(event) =>
                     handleTitleChange(activePage, event.target.value)
                   }
+                  onBlur={() => setIsEditingTitle(false)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === "Escape") {
+                      event.preventDefault();
+                      setIsEditingTitle(false);
+                    }
+                  }}
                   aria-label="Judul halaman"
                   placeholder="Judul tanpa nama"
                   className="font-editorial w-full bg-transparent text-2xl font-semibold leading-tight text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none sm:text-3xl md:text-4xl"
                 />
+              ) : effectiveRole === "admin" ? (
+                <h1 className="min-w-0 font-editorial text-2xl font-semibold leading-tight text-[var(--text-primary)] sm:text-3xl md:text-4xl">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingTitle(true)}
+                    aria-label="Klik untuk mengedit judul halaman"
+                    title="Klik untuk mengedit judul"
+                    className="block w-full min-w-0 rounded-[4px] text-left transition-colors hover:text-[var(--accent)] focus-visible:outline-none"
+                  >
+                    <SmoothMarqueeText
+                      text={activePage.title || "Judul tanpa nama"}
+                      className={!activePage.title ? "text-[var(--text-secondary)]" : ""}
+                    />
+                  </button>
+                </h1>
               ) : (
-                <h1 className="font-editorial text-2xl font-semibold leading-tight text-[var(--text-primary)] sm:text-3xl md:text-4xl">
-                  {activePage.title}
+                <h1 className="min-w-0 font-editorial text-2xl font-semibold leading-tight text-[var(--text-primary)] sm:text-3xl md:text-4xl">
+                  <SmoothMarqueeText text={activePage.title} />
                 </h1>
               )}
             </div>
@@ -3356,17 +3516,6 @@ export function WorkspaceShell() {
         />
       )}
 
-      {backupModalOpen && (
-        <BackupModal
-          open={backupModalOpen}
-          pages={pages}
-          activePage={activePage}
-          onEnsureFullPages={ensureAllPagesLoaded}
-          onRestorePages={handleRestoreBackupPages}
-          onClose={() => setBackupModalOpen(false)}
-        />
-      )}
-
       {aiNotesModal.open && (
         <AiNotesModal
           open={aiNotesModal.open}
@@ -3425,6 +3574,51 @@ export function WorkspaceShell() {
         className="hidden"
         onChange={(e) => void handleContextJsonFileSelected(e)}
       />
+
+      {transferProgress && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="print-hidden fixed left-1/2 top-4 z-50 w-[min(92vw,360px)] -translate-x-1/2 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-4 py-3 shadow-xl backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)]">
+            <span className="inline-flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
+              <span>
+                {transferProgress.mode === "export"
+                  ? "Mengunduh Semua Database"
+                  : "Memulihkan Database"}
+              </span>
+            </span>
+            <span className="font-code text-[11px] text-[var(--accent)]">
+              {transferProgress.current}/{transferProgress.total} (
+              {Math.min(
+                100,
+                Math.round(
+                  (transferProgress.current / Math.max(1, transferProgress.total)) * 100
+                )
+              )}
+              %)
+            </span>
+          </div>
+          <p className="mt-1 truncate text-[11px] text-[var(--text-secondary)]">
+            {transferProgress.label}
+          </p>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150 ease-out"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round(
+                    (transferProgress.current / Math.max(1, transferProgress.total)) * 100
+                  )
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <TopPillToast
         message={syncMessage}

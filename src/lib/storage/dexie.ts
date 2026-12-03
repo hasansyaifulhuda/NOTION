@@ -336,6 +336,36 @@ export async function upsertPageMark(
   return next;
 }
 
+export async function getAllDevicePreferences(): Promise<DevicePreference[]> {
+  const db = getDb();
+  if (!db) return [];
+  try {
+    return await db.device_preferences.toArray();
+  } catch {
+    return [];
+  }
+}
+
+export async function replacePageMarksAndPreferences(
+  marks: PageMark[],
+  preferences: DevicePreference[]
+): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  try {
+    await db.transaction("rw", db.page_marks, db.device_preferences, async () => {
+      if (marks.length > 0) {
+        await db.page_marks.bulkPut(marks.map((m) => normalizePageMark(m)));
+      }
+      if (preferences.length > 0) {
+        await db.device_preferences.bulkPut(preferences);
+      }
+    });
+  } catch {
+    // Ignore IndexedDB quota or private-browsing failures.
+  }
+}
+
 export async function resetAllDeviceMarks(): Promise<void> {
   const db = getDb();
   if (!db) return;

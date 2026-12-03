@@ -23,6 +23,7 @@ import type {
   WorkspacePage,
 } from "@/types/workspace";
 import { PageIcon } from "@/components/PageIcon";
+import { SmoothMarqueeText } from "@/components/ui/SmoothMarqueeText";
 
 interface FolderMaterialsListProps {
   materials: WorkspacePage[];
@@ -238,9 +239,10 @@ const MaterialRow = memo(function MaterialRow({
             fallback={isSubFolder ? "folder" : "file"}
             className="h-4 w-4 shrink-0 text-[var(--accent)]"
           />
-          <span className="truncate font-medium leading-snug">
-            {item.title}
-          </span>
+          <SmoothMarqueeText
+            text={item.title}
+            className="font-medium leading-snug"
+          />
           {isSubFolder && (
             <ChevronRight
               className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]/65 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
