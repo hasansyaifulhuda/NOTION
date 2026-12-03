@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Search, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Loader2, Upload, X } from "lucide-react";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { sanitizeImageUrl } from "@/lib/sanitize";
 import { isGDriveConfigured, uploadMediaViaOAuth } from "@/lib/storage/gdrive";
@@ -10,9 +10,9 @@ import { IconColorPicker } from "@/components/IconColorPicker";
 import {
   EMOJI_CHOICES,
   formatLucideIconSpec,
+  LucideIconGrid,
   PageIcon,
   parseLucideIconSpec,
-  WORKSPACE_ICONS,
 } from "@/components/PageIcon";
 
 interface MaterialFormModalProps {
@@ -121,16 +121,6 @@ export function MaterialFormModal({
       });
     }
   }, [open, mode, kind, initialTitle, initialIcon, initialSectionId]);
-
-  const filteredIcons = useMemo(() => {
-    const q = iconQuery.trim().toLowerCase();
-    if (!q) return WORKSPACE_ICONS;
-    return WORKSPACE_ICONS.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        item.label.toLowerCase().includes(q)
-    );
-  }, [iconQuery]);
 
   if (!open) return null;
 
@@ -330,59 +320,17 @@ export function MaterialFormModal({
                   }
                 />
 
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-secondary)]"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="shanz-material-icon-search"
-                    name="material-icon-search"
-                    type="text"
-                    autoComplete="off"
-                    value={iconQuery}
-                    onChange={(e) => setIconQuery(e.target.value)}
-                    placeholder="Cari ikon (Terminal, Network, Router, Server)..."
-                    aria-label="Cari ikon Lucide"
-                    className="min-h-[36px] w-full rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/65 focus:border-[var(--accent)] focus:bg-[var(--bg-canvas)] focus:outline-none"
-                  />
-                </div>
-
-                {filteredIcons.length === 0 ? (
-                  <p className="py-5 text-center text-xs text-[var(--text-secondary)]">
-                    Tidak ada ikon yang cocok.
-                  </p>
-                ) : (
-                  <div className="grid max-h-44 grid-cols-6 gap-1 overflow-y-auto p-0.5">
-                    {filteredIcons.map(({ name, label, Icon }) => {
-                      const active = parseLucideIconSpec(selectedIcon)?.name === name;
-                      return (
-                        <button
-                          key={name}
-                          type="button"
-                          title={`${label} (${name})`}
-                          aria-label={`Pilih ikon ${label}`}
-                          onClick={() =>
-                            setSelectedIcon(formatLucideIconSpec(name, lucideColor))
-                          }
-                          className={`flex h-9 items-center justify-center rounded-[6px] border transition-colors ${
-                            active
-                              ? "border-[var(--accent)] bg-[var(--bg-active)]"
-                              : "border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                          }`}
-                        >
-                          <Icon
-                            className="h-4 w-4"
-                            style={lucideColor ? { color: lucideColor } : undefined}
-                            strokeWidth={1.75}
-                            aria-hidden="true"
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <LucideIconGrid
+                  query={iconQuery}
+                  onQueryChange={setIconQuery}
+                  selectedName={parseLucideIconSpec(selectedIcon)?.name ?? null}
+                  color={lucideColor}
+                  onSelectName={(name) =>
+                    setSelectedIcon(formatLucideIconSpec(name, lucideColor))
+                  }
+                  inputId="shanz-material-icon-search"
+                  inputName="material-icon-search"
+                />
               </div>
             )}
 
