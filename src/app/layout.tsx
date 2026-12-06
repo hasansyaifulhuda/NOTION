@@ -27,12 +27,12 @@ const WEBSITE_JSON_LD = {
   "@context": "https://schema.org",
   "@type": "WebSite",
   name: "CLOUDNOTE",
-  url: "https://shanz.my.id",
+  url: SITE_URL,
 };
 
 export const metadata: Metadata = {
   title: "CLOUDNOTE",
-  description: "",
+  description: "Basis pengetahuan teknis dan catatan belajar CLOUDNOTE (shanz.my.id).",
   applicationName: "CLOUDNOTE",
   metadataBase: new URL(SITE_URL),
   alternates: {
@@ -57,7 +57,7 @@ export const metadata: Metadata = {
     url: SITE_URL,
     siteName: "CLOUDNOTE",
     title: "CLOUDNOTE",
-    description: "",
+    description: "Basis pengetahuan teknis dan catatan belajar CLOUDNOTE (shanz.my.id).",
   },
   robots: {
     index: true,

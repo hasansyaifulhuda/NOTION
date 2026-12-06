@@ -1,4 +1,4 @@
-import { normalizeAndSanitizeUrl } from "@/lib/sanitize";
+import { normalizeAndSanitizeUrl, sanitizeImageUrl } from "@/lib/sanitize";
 
 export type VideoOrientation = "landscape" | "portrait";
 
@@ -129,13 +129,14 @@ export function parseVideoSource(rawUrl: string): ParsedVideoSource | null {
     }
   }
 
-  // Direct HTML5 video files (.mp4, .webm, .mov, .mkv).
-  if (DIRECT_VIDEO_REGEX.test(safe)) {
+  // Direct HTML5 video files (.mp4, .webm, .mov, .mkv) restricted to https or safe root-relative paths.
+  const safeDirectUrl = sanitizeImageUrl(safe);
+  if (safeDirectUrl && DIRECT_VIDEO_REGEX.test(safeDirectUrl)) {
     return {
       kind: "video",
       provider: "Video",
-      embedUrl: safe,
-      originalUrl: safe,
+      embedUrl: safeDirectUrl,
+      originalUrl: safeDirectUrl,
       defaultOrientation: "landscape",
     };
   }

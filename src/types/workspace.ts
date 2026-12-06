@@ -14,6 +14,8 @@ export type KanbanStatus = "todo" | "doing" | "done";
 
 export type DifficultyLevel = "Easy" | "Medium" | "Hard";
 
+export type PageVisibilityMode = "public" | "private" | "pin";
+
 export interface FolderContentSection {
   id: string;
   title: string;
@@ -26,6 +28,8 @@ export interface PageMeta {
   is_section?: boolean;
   is_folder?: boolean;
   is_public?: boolean;
+  visibility?: PageVisibilityMode;
+  has_pin?: boolean;
   section_id?: string;
   content_sections?: FolderContentSection[];
   group_section_id?: string;
@@ -241,6 +245,24 @@ export interface PageMark {
 }
 
 export type ExportScope = "workspace" | "folder" | "file";
+
+export type PageVersionReason =
+  | "ai-notes"
+  | "ai-batch"
+  | "bulk-replace"
+  | "manual"
+  | "restore";
+
+export interface PageVersionSnapshot {
+  id: string;
+  page_id: string;
+  title: string;
+  content_md: string;
+  blocks: TiptapDocument | ContentBlock[];
+  reason: PageVersionReason;
+  summary?: string;
+  created_at: string;
+}
 
 export interface BackupSnapshot {
   version: 1;

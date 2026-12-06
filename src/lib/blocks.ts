@@ -8,10 +8,21 @@ import type {
   FolderContentSection,
   ImageBlockItem,
   PageMeta,
+  PageVisibilityMode,
   TableScale,
   TiptapDocument,
   WorkspacePage,
 } from "@/types/workspace";
+
+export function getPageVisibility(page: WorkspacePage): PageVisibilityMode {
+  if (!Array.isArray(page.blocks)) {
+    const v = page.blocks?.meta?.visibility;
+    if (v === "public" || v === "private" || v === "pin") {
+      return v;
+    }
+  }
+  return page.is_published ? "public" : "private";
+}
 
 /** Collects root page IDs plus all descendant IDs via parent_id links (cycle-safe). */
 export function collectSubtreeIds(
@@ -685,6 +696,50 @@ export function blocksToMarkdown(title: string, blocks: EditorBlock[]): string {
     }
   }
   return sections.filter((s) => s.trim().length > 0).join("\n\n") + "\n";
+}
+
+const MIKROTIK_CODE_LANGS = new Set(["mikrotik", "routeros", "rsc"]);
+
+export function extractMikrotikCliCommands(blocks: EditorBlock[]): string[] {
+  const commands: string[] = [];
+  for (const b of blocks) {
+    if (b.type === "mikrotikWinbox") {
+      const cli = b.mikrotikData?.cliCommand?.trim();
+      if (cli) commands.push(cli);
+      continue;
+    }
+    if (
+      b.type === "codeBlock" &&
+      MIKROTIK_CODE_LANGS.has((b.language ?? "").trim().toLowerCase())
+    ) {
+      const code = (b.code ?? "").trim();
+      if (code) commands.push(code);
+      continue;
+    }
+    if (b.type === "multiPlatformConfig") {
+      const mk = b.platforms?.mikrotik?.trim();
+      if (mk) commands.push(mk);
+    }
+  }
+  return commands;
+}
+
+export function blocksToMikrotikRsc(
+  title: string,
+  blocks: EditorBlock[],
+  exportedAt = new Date()
+): string {
+  const commands = extractMikrotikCliCommands(blocks);
+  if (commands.length === 0) return "";
+  const cleanTitle = title.replace(/[\r\n]+/g, " ").trim() || "CLOUDNOTE";
+  const stamp = exportedAt.toISOString();
+  const header = [
+    "# CLOUDNOTE MikroTik RouterOS Script",
+    `# Materi: ${cleanTitle}`,
+    `# Diekspor: ${stamp}`,
+    "",
+  ].join("\n");
+  return `${header}${commands.join("\n\n")}\n`;
 }
 
 function inlineNodesToMarkup(nodes: unknown): string {

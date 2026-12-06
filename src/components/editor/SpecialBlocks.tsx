@@ -30,6 +30,7 @@ import {
 } from "@/lib/blocks";
 import {
   normalizeAndSanitizeUrl,
+  sanitizeDriveFileId,
   sanitizeImageUrl,
   sanitizeSafeUrl,
 } from "@/lib/sanitize";
@@ -801,13 +802,16 @@ export function DriveAttachmentBlockView({
   const mimeType = block.mimeType ?? "";
   const extBadge = extractFileExtension(name);
   const safeUrl = sanitizeSafeUrl(block.url ?? "");
-  const fileId = block.fileId || extractDriveFileId(safeUrl ?? undefined);
+  const fileId =
+    sanitizeDriveFileId(block.fileId) ||
+    sanitizeDriveFileId(extractDriveFileId(safeUrl ?? undefined));
+  const safeIframePdfUrl = safeUrl ? sanitizeImageUrl(safeUrl) : null;
   const downloadUrl = fileId
     ? `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`
     : safeUrl;
   const isPdfUrl = Boolean(
-    safeUrl &&
-      (/\.pdf(?:[?#].*)?$/i.test(safeUrl) ||
+    safeIframePdfUrl &&
+      (/\.pdf(?:[?#].*)?$/i.test(safeIframePdfUrl) ||
         /\.pdf$/i.test(name) ||
         mimeType.includes("pdf"))
   );
@@ -817,10 +821,10 @@ export function DriveAttachmentBlockView({
         mimeType.includes("pdf") ||
         mimeType.includes("presentation"))
   );
-  const previewUrl = isDrivePreviewable
-    ? `https://drive.google.com/file/d/${fileId}/preview`
-    : isPdfUrl && safeUrl
-      ? safeUrl
+  const previewUrl = isDrivePreviewable && fileId
+    ? `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview`
+    : isPdfUrl && safeIframePdfUrl
+      ? safeIframePdfUrl
       : null;
 
   const [previewOpen, setPreviewOpen] = useState(Boolean(previewUrl));
@@ -1052,6 +1056,7 @@ export function DriveAttachmentBlockView({
             src={previewUrl}
             title={`Pratinjau ${name}`}
             loading="lazy"
+            referrerPolicy="no-referrer"
             onLoad={() => setIframeLoaded(true)}
             className={`h-[520px] w-full max-w-full border-0 transition-opacity duration-200 ${
               iframeLoaded ? "opacity-100" : "opacity-0"
@@ -1103,6 +1108,7 @@ export function DriveAttachmentBlockView({
             <iframe
               src={previewUrl}
               title={`Pratinjau layar penuh ${name}`}
+              referrerPolicy="no-referrer"
               className="h-full w-full border-0"
               allow="autoplay; fullscreen"
             />

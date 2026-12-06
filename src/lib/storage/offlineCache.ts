@@ -20,6 +20,15 @@ export function saveOfflinePagesSnapshot(pages: WorkspacePage[]): void {
   }
 }
 
+export function clearOfflinePagesSnapshot(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(OFFLINE_CACHE_KEY);
+  } catch {
+    // Ignore storage removal restrictions.
+  }
+}
+
 export function loadOfflinePagesSnapshot(includeDrafts: boolean): WorkspacePage[] {
   if (typeof window === "undefined") return [];
   try {
@@ -29,7 +38,12 @@ export function loadOfflinePagesSnapshot(includeDrafts: boolean): WorkspacePage[
     if (!Array.isArray(parsed.pages)) return [];
     const valid = parsed.pages.filter(
       (p): p is WorkspacePage =>
-        Boolean(p && typeof p.id === "string" && typeof p.slug === "string")
+        Boolean(
+          p &&
+            typeof p.id === "string" &&
+            typeof p.slug === "string" &&
+            typeof p.updated_at === "string"
+        )
     );
     return includeDrafts
       ? valid

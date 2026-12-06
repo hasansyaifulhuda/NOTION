@@ -2,41 +2,20 @@
 
 import dynamic from "next/dynamic";
 import {
-  Component,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import {
   AlertCircle,
   ArrowUp,
-  BookOpen,
-  Check,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   FolderPlus,
-  Globe,
-  Home,
   ListPlus,
-  Loader2,
   Lock,
-  LogOut,
-  Minimize2,
-  Moon,
-  Pin,
   Plus,
-  RefreshCw,
-  Search,
   Sparkles,
-  Sun,
-  Trash2,
-  WifiOff,
-  Wrench,
-  X,
 } from "lucide-react";
 import {
   getCurrentAuthState,
@@ -44,6 +23,7 @@ import {
   signOutAdmin,
   type AuthState,
 } from "@/lib/auth";
+import type { ParsedBatchResult } from "@/lib/aiBatchParser";
 import {
   createDefaultPageMark,
   getAllDevicePreferences,
@@ -55,6 +35,7 @@ import {
   replaceCachedPages,
   replacePageMarksAndPreferences,
   resetAllDeviceMarks,
+  savePageVersionSnapshot,
   setDevicePreference,
   upsertCachedPage,
   upsertCachedPages,
@@ -62,15 +43,18 @@ import {
 } from "@/lib/storage/dexie";
 import {
   buildSlug,
+  checkRemotePinPageAccess,
+  clearRemotePinUnlockSession,
   createRemotePage,
   deleteRemotePagePermanently,
-  fetchRemotePageContent,
   fetchRemotePageSummaries,
-  getSupabaseClient,
   isSupabaseConfigured,
+  setRemotePagesVisibility,
   updateRemotePage,
   updateRemotePagesPublishState,
   upsertRemotePage,
+  verifyRemotePinUnlock,
+  type PinLookupResult,
 } from "@/lib/storage/supabase";
 import type {
   AccessRole,
@@ -78,13 +62,15 @@ import type {
   PageFont,
   PageFontSize,
   PageMark,
-  ReadStatus,
+  PageVersionSnapshot,
+  PageVisibilityMode,
   ThemeMode,
   TiptapDocument,
   WorkspacePage,
 } from "@/types/workspace";
 import {
   blocksToMarkdown,
+  blocksToMikrotikRsc,
   blocksToPlainText,
   cloneBlocksWithFreshIds,
   collectDescendantIds,
@@ -93,8 +79,8 @@ import {
   getFolderContentSections,
   getItemGroupSectionId,
   getPageDepth,
+  getPageVisibility,
   isFolderPage,
-  isLegacyMainSection,
   isPageAccessibleToRole,
   isSectionPage,
   mergePageDocMeta,
@@ -102,7 +88,6 @@ import {
   parseBlocksFromPage,
   serializeBlocksToDoc,
 } from "@/lib/blocks";
-import type { ParsedBatchResult } from "@/lib/aiBatchParser";
 import {
   buildExportFilename,
   buildJsonBackup,
@@ -113,7 +98,8 @@ import {
   loadOfflinePagesSnapshot,
   saveOfflinePagesSnapshot,
 } from "@/lib/storage/offlineCache";
-import { BLOCK_MENU_GROUPS } from "@/components/editor/BlockCatalog";
+import { syncUrlQuery, useCloudSync } from "@/hooks/useCloudSync";
+import { AddBlockMenuButton } from "@/components/editor/AddBlockMenuButton";
 import { MobileTocButton, type TocHeading } from "@/components/editor/HeadingMinibar";
 import {
   FolderMaterialsList,
@@ -123,66 +109,17 @@ import {
   HomeDirectoryView,
   type HomeTab,
 } from "@/components/HomeDirectoryView";
-import { PageDisplayMenu } from "@/components/PageDisplayMenu";
 import { PageIcon } from "@/components/PageIcon";
 import { PageProperties } from "@/components/PageProperties";
-import { TopPillToast } from "@/components/TopPillToast";
-
-const CHUNK_RELOAD_KEY = "cloudnote_chunk_reload_at";
-
-function isChunkLoadError(error: Error): boolean {
-  return (
-    error.name === "ChunkLoadError" ||
-    /loading chunk|chunkloaderror|failed to fetch dynamically imported module/i.test(
-      error.message
-    )
-  );
-}
-
-class ChunkErrorBoundary extends Component<
-  { children: ReactNode },
-  { failed: boolean }
-> {
-  state = { failed: false };
-
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: Error): void {
-    if (typeof window === "undefined" || !isChunkLoadError(error)) return;
-    try {
-      const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
-      if (Date.now() - last > 15_000) {
-        window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
-        window.location.reload();
-      }
-    } catch {
-      // sessionStorage may be blocked in strict privacy contexts.
-    }
-  }
-
-  render(): ReactNode {
-    if (this.state.failed) {
-      return (
-        <div
-          role="alert"
-          className="my-4 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--text-primary)]"
-        >
-          <span>Versi aplikasi diperbarui atau modul gagal dimuat.</span>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
-          >
-            Muat Ulang
-          </button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
+import { PinUnlockGate } from "@/components/PinUnlockGate";
+import { VisibilitySelector } from "@/components/VisibilitySelector";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import {
+  ChunkErrorBoundary,
+  WorkspaceModals,
+  type MaterialModalState,
+  type SectionModalState,
+} from "@/components/WorkspaceModals";
 
 const BlockEditor = dynamic(
   () => import("@/components/editor/BlockEditor").then((m) => m.BlockEditor),
@@ -198,84 +135,6 @@ const BlockEditor = dynamic(
     ),
   }
 );
-const AdminLoginModal = dynamic(
-  () => import("@/components/AdminLoginModal").then((m) => m.AdminLoginModal),
-  { ssr: false }
-);
-const AiNotesModal = dynamic(
-  () => import("@/components/editor/AiNotesModal").then((m) => m.AiNotesModal),
-  { ssr: false }
-);
-const AiFolderBatchModal = dynamic(
-  () =>
-    import("@/components/editor/AiFolderBatchModal").then(
-      (m) => m.AiFolderBatchModal
-    ),
-  { ssr: false }
-);
-const CommandPalette = dynamic(
-  () => import("@/components/CommandPalette").then((m) => m.CommandPalette),
-  { ssr: false }
-);
-const FolderSectionModal = dynamic(
-  () => import("@/components/FolderSectionModal").then((m) => m.FolderSectionModal),
-  { ssr: false }
-);
-const IconPickerModal = dynamic(
-  () => import("@/components/PageIcon").then((m) => m.IconPickerModal),
-  { ssr: false }
-);
-const MaterialFormModal = dynamic(
-  () => import("@/components/MaterialFormModal").then((m) => m.MaterialFormModal),
-  { ssr: false }
-);
-const NetworkToolsModal = dynamic(
-  () => import("@/components/tools/NetworkToolsModal").then((m) => m.NetworkToolsModal),
-  { ssr: false }
-);
-const SidePeekDrawer = dynamic(
-  () => import("@/components/SidePeekDrawer").then((m) => m.SidePeekDrawer),
-  { ssr: false }
-);
-const StorageUsageModal = dynamic(
-  () => import("@/components/StorageUsageModal").then((m) => m.StorageUsageModal),
-  { ssr: false }
-);
-const TrashModal = dynamic(
-  () => import("@/components/TrashModal").then((m) => m.TrashModal),
-  { ssr: false }
-);
-
-type LoadStatus = "loading" | "ready" | "error";
-type SaveState = "idle" | "saving" | "saved" | "error";
-type PageSyncPatch = Partial<
-  Pick<WorkspacePage, "title" | "content_md" | "blocks" | "cover_url">
->;
-
-const CLOUD_SYNC_DEBOUNCE_MS = 700;
-
-const NEXT_READ_STATUS: Record<ReadStatus, ReadStatus> = {
-  none: "reading",
-  reading: "done",
-  done: "none",
-};
-
-const READ_STATUS_LABEL: Record<ReadStatus, string> = {
-  none: "Tandai Baca",
-  reading: "Sedang Dipelajari",
-  done: "Sudah Dibaca",
-};
-
-function syncUrlQuery(slug: string | null) {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  if (slug) {
-    url.searchParams.set("page", slug);
-  } else {
-    url.searchParams.delete("page");
-  }
-  window.history.replaceState(null, "", url.toString());
-}
 
 export function WorkspaceShell() {
   const [auth, setAuth] = useState<AuthState>(GUEST_STATE);
@@ -286,19 +145,21 @@ export function WorkspaceShell() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [iconPickerPage, setIconPickerPage] = useState<WorkspacePage | null>(null);
-  const [materialModal, setMaterialModal] = useState<
-    | { mode: "create"; kind: "file" | "folder"; parentId: string; isPublished: boolean }
-    | { mode: "edit"; page: WorkspacePage }
-    | null
-  >(null);
-  const [sectionModal, setSectionModal] = useState<
-    | { mode: "create" }
-    | { mode: "edit"; section: FolderContentSection }
-    | null
-  >(null);
+  const [materialModal, setMaterialModal] = useState<MaterialModalState>(null);
+  const [sectionModal, setSectionModal] = useState<SectionModalState>(null);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [storageUsageModalOpen, setStorageUsageModalOpen] = useState(false);
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
   const [toolsModalOpen, setToolsModalOpen] = useState(false);
+  const [isShareReadOnly, setIsShareReadOnly] = useState(false);
+  const [pinUnlockedIds, setPinUnlockedIds] = useState<Set<string>>(() => new Set());
+  const pinUnlockedIdsRef = useRef<Set<string>>(pinUnlockedIds);
+  pinUnlockedIdsRef.current = pinUnlockedIds;
+  const [pinGate, setPinGate] = useState<{
+    slug: string;
+    targetPageId?: string;
+    lockedRoot: NonNullable<PinLookupResult["lockedRoot"]>;
+  } | null>(null);
   const [sidePeekPage, setSidePeekPage] = useState<WorkspacePage | null>(null);
   const [transferProgress, setTransferProgress] = useState<{
     mode: "export" | "import";
@@ -311,8 +172,6 @@ export function WorkspaceShell() {
     afterBlockId: string | null;
   }>({ open: false, afterBlockId: null });
   const [folderBatchModalOpen, setFolderBatchModalOpen] = useState(false);
-  const [addBlockMenuOpen, setAddBlockMenuOpen] = useState(false);
-  const addBlockMenuRef = useRef<HTMLDivElement>(null);
 
   const [pages, setPages] = useState<WorkspacePage[]>([]);
   const [activePageId, setActivePageId] = useState<string | null>(null);
@@ -320,17 +179,10 @@ export function WorkspaceShell() {
     stack: Array<string | null>;
     index: number;
   }>({ stack: [null], index: 0 });
-
   const [pageMarks, setPageMarks] = useState<Record<string, PageMark>>({});
 
-  const [status, setStatus] = useState<LoadStatus>("loading");
-  const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [isOffline, setIsOffline] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [loadingContentPageId, setLoadingContentPageId] = useState<string | null>(null);
-  const [failedContentPageId, setFailedContentPageId] = useState<string | null>(null);
   const [editorRevision, setEditorRevision] = useState(0);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -339,20 +191,6 @@ export function WorkspaceShell() {
   const inFlightTransferRef = useRef(false);
   const readingBarRef = useRef<HTMLDivElement>(null);
   const inFlightPublishIdsRef = useRef<Set<string>>(new Set());
-  const lastSyncAtRef = useRef(0);
-  const inFlightContentFetchesRef = useRef<Map<string, Promise<WorkspacePage | null>>>(
-    new Map()
-  );
-  const pageSyncSeqRef = useRef<Map<string, number>>(new Map());
-  const saveTimersRef = useRef<Map<string, number>>(new Map());
-  const pendingPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
-  const failedPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
-  const saveAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
-  const retryFailedCloudSavesRef = useRef<() => Promise<void>>(() =>
-    Promise.resolve()
-  );
-  const inFlightCloudSavesRef = useRef<Set<Promise<void>>>(new Set());
-  const pendingCloudSavesRef = useRef(0);
   const pagesRef = useRef<WorkspacePage[]>([]);
   pagesRef.current = pages;
   const authRoleRef = useRef<AccessRole>(auth.role);
@@ -361,6 +199,88 @@ export function WorkspaceShell() {
   const focusTitleOnIdRef = useRef<string | null>(null);
 
   const supabaseReady = isSupabaseConfigured();
+
+  const handleMissingSlug = useCallback(async (slug: string) => {
+    if (!supabaseReady || authRoleRef.current === "admin") {
+      syncUrlQuery(null);
+      return;
+    }
+    try {
+      const lookup = await checkRemotePinPageAccess({ slug });
+      if (!lookup.exists) {
+        if (lookup.error) {
+          setErrorMessage(lookup.error);
+        }
+        setPinGate(null);
+        syncUrlQuery(null);
+        return;
+      }
+      if (lookup.unlocked && lookup.pages && lookup.pages.length > 0) {
+        const unlockedSet = new Set(pinUnlockedIdsRef.current);
+        for (const p of lookup.pages) unlockedSet.add(p.id);
+        pinUnlockedIdsRef.current = unlockedSet;
+        setPinUnlockedIds(unlockedSet);
+        try {
+          window.sessionStorage.setItem(
+            "cloudnote_pin_session",
+            JSON.stringify(Array.from(unlockedSet))
+          );
+        } catch {
+          // Ignore sessionStorage restrictions.
+        }
+        setPages((prev) => {
+          const map = new Map(prev.map((item) => [item.id, item]));
+          for (const p of lookup.pages!) map.set(p.id, p);
+          return Array.from(map.values());
+        });
+        setPinGate(null);
+        const targetId = lookup.targetPageId ?? lookup.pages[0]!.id;
+        setActivePageId(targetId);
+        setNavHistory({ stack: [targetId], index: 0 });
+        return;
+      }
+      if (lookup.lockedRoot) {
+        setPinGate({
+          slug,
+          targetPageId: lookup.targetPageId,
+          lockedRoot: lookup.lockedRoot,
+        });
+      }
+    } catch {
+      syncUrlQuery(null);
+    }
+  }, [supabaseReady]);
+
+  const {
+    status,
+    setStatus,
+    setSaveState,
+    saveState,
+    isOffline,
+    syncing,
+    loadingContentPageId,
+    failedContentPageId,
+    ensurePageContentLoaded,
+    syncFromSupabase,
+    scheduleCloudSync,
+    flushPendingCloudSync,
+    retryFailedCloudSaves,
+  } = useCloudSync({
+    pagesRef,
+    authRoleRef,
+    setPages,
+    setActivePageId,
+    setNavHistory,
+    setSidePeekPage,
+    setSyncMessage,
+    setErrorMessage,
+    onMissingSlug: handleMissingSlug,
+    onAuthExpired: (nextAuth) => {
+      setAuth(nextAuth);
+      setHomeTab("public");
+      setSyncMessage("Sesi Admin berakhir. Kembali ke Mode Baca.");
+    },
+  });
 
   const applyTheme = useCallback((nextTheme: ThemeMode) => {
     setTheme(nextTheme);
@@ -383,11 +303,16 @@ export function WorkspaceShell() {
       const sourceById = new Map(source.map((item) => [item.id, item]));
       const rawTarget = targetId ? sourceById.get(targetId) ?? null : null;
       const allowedTarget =
-        rawTarget && isPageAccessibleToRole(rawTarget, sourceById, authRoleRef.current)
+        rawTarget &&
+        (isPageAccessibleToRole(rawTarget, sourceById, authRoleRef.current) ||
+          (pinUnlockedIdsRef.current.has(rawTarget.id) &&
+            !rawTarget.deleted_at &&
+            !isSectionPage(rawTarget)))
           ? rawTarget
           : null;
       const safeTargetId = allowedTarget ? allowedTarget.id : null;
 
+      setPinGate(null);
       setActivePageId(safeTargetId);
       setSidePeekPage(null);
       setSaveState((prev) => (prev === "saved" ? "idle" : prev));
@@ -402,7 +327,7 @@ export function WorkspaceShell() {
 
       syncUrlQuery(allowedTarget?.slug ?? null);
     },
-    []
+    [setSaveState]
   );
 
   const navigateToPage = useCallback(
@@ -415,287 +340,6 @@ export function WorkspaceShell() {
   const navigateToHome = useCallback(() => {
     navigateToTarget(null, undefined, "push");
   }, [navigateToTarget]);
-
-  const ensurePageContentLoaded = useCallback(
-    async (pageId: string): Promise<WorkspacePage | null> => {
-      const current = pagesRef.current.find((p) => p.id === pageId) ?? null;
-      if (!current) return null;
-      if (current.content_loaded !== false) return current;
-      if (
-        !isSupabaseConfigured() ||
-        (typeof navigator !== "undefined" && !navigator.onLine)
-      ) {
-        setFailedContentPageId(pageId);
-        return current;
-      }
-
-      const existingPromise = inFlightContentFetchesRef.current.get(pageId);
-      if (existingPromise) return existingPromise;
-
-      setFailedContentPageId((prev) => (prev === pageId ? null : prev));
-      setLoadingContentPageId(pageId);
-      const task = (async () => {
-        try {
-          const payload = await fetchRemotePageContent(pageId);
-          if (!payload) {
-            setFailedContentPageId(pageId);
-            return current;
-          }
-          const latest =
-            pagesRef.current.find((item) => item.id === pageId) ?? current;
-          const hydratedPage: WorkspacePage = {
-            ...latest,
-            content_md: payload.content_md,
-            blocks: payload.blocks,
-            updated_at: payload.updated_at,
-            content_loaded: true,
-          };
-          setPages((prev) => {
-            const next = prev.map((item) =>
-              item.id === pageId ? hydratedPage : item
-            );
-            saveOfflinePagesSnapshot(next);
-            return next;
-          });
-          await upsertCachedPage(hydratedPage);
-          setSidePeekPage((prev) =>
-            prev && prev.id === pageId ? hydratedPage : prev
-          );
-          setFailedContentPageId((prev) => (prev === pageId ? null : prev));
-          return hydratedPage;
-        } catch (error) {
-          setFailedContentPageId(pageId);
-          setErrorMessage(
-            error instanceof Error
-              ? error.message
-              : "Gagal memuat isi halaman dari Database."
-          );
-          return current;
-        } finally {
-          inFlightContentFetchesRef.current.delete(pageId);
-          setLoadingContentPageId((prev) => (prev === pageId ? null : prev));
-        }
-      })();
-
-      inFlightContentFetchesRef.current.set(pageId, task);
-      return task;
-    },
-    []
-  );
-
-  const syncFromSupabase = useCallback(
-    async (includeDrafts: boolean, silent = false) => {
-      if (!isSupabaseConfigured()) {
-        setStatus("ready");
-        if (!silent) {
-          setSyncMessage(
-            "Menampilkan cache lokal. Konfigurasi Supabase belum diisi."
-          );
-        }
-        return;
-      }
-
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        const offlinePages = loadOfflinePagesSnapshot(includeDrafts);
-        if (offlinePages.length > 0 && pagesRef.current.length === 0) {
-          setPages(offlinePages);
-        }
-        setIsOffline(true);
-        setStatus("ready");
-        return;
-      }
-
-      if (!silent) {
-        setSyncing(true);
-        setErrorMessage(null);
-      }
-      try {
-        const remote = await fetchRemotePageSummaries(includeDrafts);
-        // Never overwrite active local typing if edits began while a silent sync was in flight.
-        if (
-          silent &&
-          (saveTimersRef.current.size > 0 ||
-            pendingCloudSavesRef.current > 0 ||
-            failedPatchesRef.current.size > 0)
-        ) {
-          return;
-        }
-        const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-        const nowMs = Date.now();
-        const expiredRoots = includeDrafts
-          ? remote.filter(
-              (item) =>
-                isLegacyMainSection(item) ||
-                (Boolean(item.deleted_at) &&
-                  !Number.isNaN(Date.parse(item.deleted_at!)) &&
-                  nowMs - Date.parse(item.deleted_at!) > THIRTY_DAYS_MS)
-            )
-          : [];
-        const expiredIds =
-          expiredRoots.length > 0
-            ? collectSubtreeIds(
-                remote,
-                expiredRoots.map((item) => item.id)
-              )
-            : new Set<string>();
-        if (expiredIds.size > 0) {
-          // Delete deepest descendants before parent folders to keep referential integrity clean.
-          const remoteDepthMap = new Map(remote.map((item) => [item.id, item]));
-          const toPurge = remote
-            .filter((item) => expiredIds.has(item.id))
-            .sort(
-              (a, b) =>
-                getPageDepth(b, remoteDepthMap) - getPageDepth(a, remoteDepthMap)
-            );
-          for (const item of toPurge) {
-            try {
-              await deleteRemotePagePermanently(item.id);
-            } catch {
-              // Ignore already-cascaded rows in PostgreSQL.
-            }
-          }
-        }
-        const cleanedRemote =
-          expiredIds.size > 0
-            ? remote.filter((item) => !expiredIds.has(item.id))
-            : remote;
-
-        const mergedRemote = await mergeRemotePageSummaries(cleanedRemote);
-        saveOfflinePagesSnapshot(mergedRemote);
-        setPages(mergedRemote);
-        setIsOffline(false);
-        lastSyncAtRef.current = Date.now();
-
-        const remoteById = new Map(mergedRemote.map((item) => [item.id, item]));
-        const roleForSync: AccessRole = includeDrafts ? "admin" : "guest";
-        const accessible = mergedRemote.filter((item) =>
-          isPageAccessibleToRole(item, remoteById, roleForSync)
-        );
-        const urlSlug =
-          typeof window !== "undefined"
-            ? new URLSearchParams(window.location.search).get("page")
-            : null;
-        const matchedBySlug = urlSlug
-          ? accessible.find((item) => item.slug === urlSlug)
-          : null;
-
-        if (urlSlug && !matchedBySlug) {
-          syncUrlQuery(null);
-        }
-
-        setActivePageId((prev) => {
-          const nextId = matchedBySlug
-            ? matchedBySlug.id
-            : prev && accessible.some((item) => item.id === prev)
-              ? prev
-              : null;
-          if (nextId !== prev) {
-            setNavHistory({ stack: [nextId], index: 0 });
-          }
-          return nextId;
-        });
-
-        setStatus("ready");
-        if (!silent) {
-          setSyncMessage("Sync berhasil diperbarui dari Database.");
-        }
-      } catch (error) {
-        if (silent) return;
-        const fallbackPages =
-          pagesRef.current.length > 0
-            ? pagesRef.current
-            : loadOfflinePagesSnapshot(includeDrafts);
-        if (fallbackPages.length > 0) {
-          if (pagesRef.current.length === 0) setPages(fallbackPages);
-          setIsOffline(true);
-          setStatus("ready");
-          setSyncMessage("Koneksi terputus. Menampilkan cache offline (Mode Baca).");
-        } else {
-          const message =
-            error instanceof Error ? error.message : "Gagal melakukan Sync.";
-          setErrorMessage(message);
-          setStatus((prev) => (prev === "loading" ? "error" : prev));
-        }
-      } finally {
-        if (!silent) {
-          setSyncing(false);
-        }
-      }
-    },
-    []
-  );
-
-  // Register lightweight PWA Service Worker, monitor connectivity, and auto-sync when returning to tab.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    setIsOffline(!navigator.onLine);
-
-    if ("serviceWorker" in navigator) {
-      void navigator.serviceWorker.register("/sw.js").catch(() => {
-        // Ignore registration issues in unsupported or private environments.
-      });
-    }
-
-    function handleOnline() {
-      setIsOffline(false);
-      void retryFailedCloudSavesRef.current().finally(() => {
-        void syncFromSupabase(authRoleRef.current === "admin");
-      });
-    }
-    function handleOffline() {
-      setIsOffline(true);
-    }
-
-    function maybeCrossDeviceSync() {
-      if (document.visibilityState !== "visible" || !navigator.onLine) return;
-      if (Date.now() - lastSyncAtRef.current < 15_000) return;
-      if (
-        saveTimersRef.current.size > 0 ||
-        pendingCloudSavesRef.current > 0 ||
-        failedPatchesRef.current.size > 0
-      ) {
-        return;
-      }
-      const activeEl = document.activeElement;
-      if (
-        activeEl &&
-        (activeEl.tagName === "INPUT" ||
-          activeEl.tagName === "TEXTAREA" ||
-          (activeEl as HTMLElement).isContentEditable)
-      ) {
-        return;
-      }
-      void syncFromSupabase(authRoleRef.current === "admin", true);
-    }
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    window.addEventListener("focus", maybeCrossDeviceSync);
-    document.addEventListener("visibilitychange", maybeCrossDeviceSync);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-      window.removeEventListener("focus", maybeCrossDeviceSync);
-      document.removeEventListener("visibilitychange", maybeCrossDeviceSync);
-    };
-  }, [syncFromSupabase]);
-
-  // Downgrade UI immediately to Guest when Supabase session expires or signs out.
-  useEffect(() => {
-    const client = getSupabaseClient();
-    if (!client) return;
-    const {
-      data: { subscription },
-    } = client.auth.onAuthStateChange((event, session) => {
-      if ((event === "SIGNED_OUT" || !session) && authRoleRef.current === "admin") {
-        setAuth(GUEST_STATE);
-        setHomeTab("public");
-        setSyncMessage("Sesi Admin berakhir. Kembali ke Mode Baca.");
-        void syncFromSupabase(false, true);
-      }
-    });
-    return () => subscription.unsubscribe();
-  }, [syncFromSupabase]);
 
   // Reading progress bar (2px top, GPU-composited via DOM ref) and Scroll-to-Top button.
   useEffect(() => {
@@ -732,6 +376,14 @@ export function WorkspaceShell() {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
   }, [activePageId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    setIsShareReadOnly(
+      params.get("share") === "1" || params.get("view") === "readonly"
+    );
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -784,42 +436,23 @@ export function WorkspaceShell() {
 
         if (matched) {
           setActivePageId(matched.id);
-        } else if (urlSlug && !navigator.onLine) {
-          syncUrlQuery(null);
+          setStatus("ready");
+        } else if (!urlSlug || !navigator.onLine) {
+          if (urlSlug && !navigator.onLine) {
+            syncUrlQuery(null);
+          }
+          setStatus("ready");
         }
-        setStatus("ready");
       }
 
-      await syncFromSupabase(includeDrafts);
+      await syncFromSupabase(includeDrafts, !includeDrafts);
     }
 
     void bootstrap();
     return () => {
       active = false;
     };
-  }, [applyTheme, syncFromSupabase]);
-
-  // Close "+ Tambah Blok" popover on outside click or Escape.
-  useEffect(() => {
-    if (!addBlockMenuOpen) return;
-    function onPointerDown(event: MouseEvent) {
-      if (
-        addBlockMenuRef.current &&
-        !addBlockMenuRef.current.contains(event.target as Node)
-      ) {
-        setAddBlockMenuOpen(false);
-      }
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setAddBlockMenuOpen(false);
-    }
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [addBlockMenuOpen]);
+  }, [applyTheme, setStatus, syncFromSupabase]);
 
   // Global keyboard shortcuts: Ctrl+K, Ctrl+Shift+F
   useEffect(() => {
@@ -847,8 +480,14 @@ export function WorkspaceShell() {
 
   const contentPages = useMemo(
     () =>
-      pages.filter((item) => isPageAccessibleToRole(item, pagesById, auth.role)),
-    [pages, pagesById, auth.role]
+      pages.filter(
+        (item) =>
+          isPageAccessibleToRole(item, pagesById, auth.role) ||
+          (pinUnlockedIds.has(item.id) &&
+            !item.deleted_at &&
+            !isSectionPage(item))
+      ),
+    [pages, pagesById, auth.role, pinUnlockedIds]
   );
 
   const trashedPages = useMemo(
@@ -857,8 +496,13 @@ export function WorkspaceShell() {
   );
 
   const rootFolders = useMemo(
-    () => contentPages.filter((item) => item.parent_id === null),
-    [contentPages]
+    () =>
+      contentPages.filter(
+        (item) =>
+          item.parent_id === null &&
+          isPageAccessibleToRole(item, pagesById, auth.role)
+      ),
+    [contentPages, pagesById, auth.role]
   );
 
   const activePage = useMemo(
@@ -866,7 +510,6 @@ export function WorkspaceShell() {
     [contentPages, activePageId]
   );
 
-  // Guard: if active page becomes inaccessible (e.g. Guest deep-link to Private/Trash or parent turned Private), return safely to Home.
   useEffect(() => {
     if (status !== "ready") return;
     if (activePageId !== null && !contentPages.some((item) => item.id === activePageId)) {
@@ -881,7 +524,6 @@ export function WorkspaceShell() {
     [activePage]
   );
 
-  // Lazy-load full blocks/content payload only when the user actually opens or peeks a page.
   useEffect(() => {
     if (activePage && !activePageIsFolder && activePage.content_loaded === false) {
       void ensurePageContentLoaded(activePage.id);
@@ -952,7 +594,9 @@ export function WorkspaceShell() {
 
   const isPageLocked = Boolean(activeMark?.is_locked);
   const effectiveRole: AccessRole =
-    auth.role === "admin" && !isPageLocked && !isOffline ? "admin" : "guest";
+    auth.role === "admin" && !isPageLocked && !isOffline && !isShareReadOnly
+      ? "admin"
+      : "guest";
 
   const sidePeekChildPages = useMemo(() => {
     if (!sidePeekPage || !isFolderPage(sidePeekPage)) return [];
@@ -989,7 +633,7 @@ export function WorkspaceShell() {
     setAuth(GUEST_STATE);
     setHomeTab("public");
     setSyncMessage("Keluar dari Mode Admin. Kembali ke Mode Baca.");
-    await syncFromSupabase(false);
+    await syncFromSupabase(false, true);
   }
 
   async function handleAuthenticated(nextAuth: AuthState) {
@@ -1012,7 +656,7 @@ export function WorkspaceShell() {
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           };
-      await upsertCachedPage(created);
+      await upsertCachedPage(created, { force: true });
       const nextPages = [...pagesRef.current, created];
       setPages(nextPages);
       saveOfflinePagesSnapshot(nextPages);
@@ -1057,7 +701,7 @@ export function WorkspaceShell() {
       const updated = supabaseReady
         ? await updateRemotePage(page.id, patch)
         : { ...page, ...patch, updated_at: new Date().toISOString() };
-      await upsertCachedPage(updated);
+      await upsertCachedPage(updated, { force: true });
       setPages((prev) => {
         const next = prev.map((item) => (item.id === updated.id ? updated : item));
         saveOfflinePagesSnapshot(next);
@@ -1116,14 +760,20 @@ export function WorkspaceShell() {
       for (const item of targets) {
         if (supabaseReady && !remoteById.has(item.id)) continue;
         const remote = remoteById.get(item.id);
+        const resolvedPublished = remote ? remote.is_published : nextPublished;
+        const nextBlocks = mergePageDocMeta(item.blocks, {
+          visibility: resolvedPublished ? "public" : "private",
+          has_pin: false,
+        });
         updatedMap.set(item.id, {
           ...item,
-          is_published: remote ? remote.is_published : nextPublished,
+          is_published: resolvedPublished,
+          blocks: nextBlocks,
           updated_at: remote ? remote.updated_at : now,
         });
       }
 
-      await upsertCachedPages(Array.from(updatedMap.values()));
+      await upsertCachedPages(Array.from(updatedMap.values()), { force: true });
       const nextPages = pagesRef.current.map(
         (item) => updatedMap.get(item.id) ?? item
       );
@@ -1166,10 +816,139 @@ export function WorkspaceShell() {
     }
   }
 
-  async function handleCreateFolderInline(
-    title: string,
-    isPublished: boolean
+  async function handleChangeVisibility(
+    target: WorkspacePage,
+    nextMode: PageVisibilityMode,
+    options?: { pin?: string; keepExistingPin?: boolean }
   ) {
+    if (auth.role !== "admin") return;
+    if (supabaseReady && isOffline) {
+      throw new Error(
+        "Sedang offline. Visibilitas hanya dapat diubah saat terhubung ke internet."
+      );
+    }
+
+    const liveTarget =
+      pagesRef.current.find((item) => item.id === target.id) ?? target;
+    const allPages = pagesRef.current;
+    const isFolder = isFolderPage(liveTarget);
+    const affectedIds = isFolder
+      ? new Set<string>([
+          liveTarget.id,
+          ...collectDescendantIds(liveTarget.id, allPages),
+        ])
+      : new Set<string>([liveTarget.id]);
+    const targets = allPages.filter(
+      (item) => affectedIds.has(item.id) && !item.deleted_at
+    );
+    if (targets.length === 0) return;
+
+    const targetIds = targets.map((item) => item.id);
+    const now = new Date().toISOString();
+    const remoteRows = supabaseReady
+      ? await setRemotePagesVisibility(targetIds, nextMode, options)
+      : [];
+    const remoteById = new Map(remoteRows.map((r) => [r.id, r]));
+
+    const updatedMap = new Map<string, WorkspacePage>();
+    for (const item of targets) {
+      const remote = remoteById.get(item.id);
+      const nextBlocks =
+        remote?.blocks ??
+        mergePageDocMeta(item.blocks, {
+          visibility: nextMode,
+          has_pin: nextMode === "pin",
+        });
+      updatedMap.set(item.id, {
+        ...item,
+        is_published: remote ? remote.is_published : nextMode === "public",
+        blocks: nextBlocks,
+        updated_at: remote ? remote.updated_at : now,
+      });
+    }
+
+    await upsertCachedPages(Array.from(updatedMap.values()), { force: true });
+    const nextPages = pagesRef.current.map(
+      (item) => updatedMap.get(item.id) ?? item
+    );
+    pagesRef.current = nextPages;
+    setPages(nextPages);
+    saveOfflinePagesSnapshot(nextPages);
+    setSidePeekPage((prev) =>
+      prev ? updatedMap.get(prev.id) ?? prev : prev
+    );
+
+    const label =
+      nextMode === "public"
+        ? "Publik"
+        : nextMode === "pin"
+          ? "Dilindungi PIN"
+          : "Pribadi";
+    setSyncMessage(
+      isFolder && updatedMap.size > 1
+        ? `Visibilitas folder "${liveTarget.title}" & isinya diubah ke ${label}.`
+        : `Visibilitas "${liveTarget.title}" diubah ke ${label}.`
+    );
+  }
+
+  async function handleVerifyPinGate(pin: string) {
+    if (!pinGate) return;
+    const res = await verifyRemotePinUnlock({
+      slug: pinGate.slug,
+      pin,
+    });
+    const unlockedSet = new Set(pinUnlockedIdsRef.current);
+    for (const p of res.pages) unlockedSet.add(p.id);
+    pinUnlockedIdsRef.current = unlockedSet;
+    setPinUnlockedIds(unlockedSet);
+    try {
+      window.sessionStorage.setItem(
+        "cloudnote_pin_session",
+        JSON.stringify(Array.from(unlockedSet))
+      );
+    } catch {
+      // Ignore sessionStorage restrictions.
+    }
+    setPages((prev) => {
+      const map = new Map(prev.map((item) => [item.id, item]));
+      for (const p of res.pages) map.set(p.id, p);
+      return Array.from(map.values());
+    });
+    const nextId = res.targetPageId ?? res.pages[0]?.id ?? null;
+    setPinGate(null);
+    if (nextId) {
+      setActivePageId(nextId);
+      setNavHistory({ stack: [nextId], index: 0 });
+    }
+    setSyncMessage("PIN terverifikasi. Konten dibuka dalam mode baca.");
+  }
+
+  async function handleExitPinSession() {
+    try {
+      window.sessionStorage.removeItem("cloudnote_pin_session");
+      window.localStorage.removeItem("cloudnote_pin_session");
+    } catch {
+      // Ignore storage errors.
+    }
+    pinUnlockedIdsRef.current = new Set();
+    setPinUnlockedIds(new Set());
+    setPages((prev) => {
+      const byId = new Map(prev.map((item) => [item.id, item]));
+      const filtered = prev.filter((item) =>
+        isPageAccessibleToRole(item, byId, authRoleRef.current)
+      );
+      pagesRef.current = filtered;
+      return filtered;
+    });
+    setPinGate(null);
+    setSidePeekPage(null);
+    setActivePageId(null);
+    setNavHistory({ stack: [null], index: 0 });
+    syncUrlQuery(null);
+    await clearRemotePinUnlockSession();
+  }
+
+  async function handleCreateFolderInline(title: string, isPublished: boolean) {
     if (auth.role !== "admin" || isOffline) return;
     await persistAdminCreate(
       {
@@ -1239,17 +1018,8 @@ export function WorkspaceShell() {
       content_md: "",
       blocks:
         Object.keys(meta).length > 0
-          ? {
-              type: "doc",
-              content: [],
-              blocks: [],
-              meta,
-            }
-          : {
-              type: "doc",
-              content: [],
-              blocks: [],
-            },
+          ? { type: "doc", content: [], blocks: [], meta }
+          : { type: "doc", content: [], blocks: [] },
       position: pagesRef.current.length,
       is_published: inheritedPublished,
       deleted_at: null,
@@ -1313,7 +1083,6 @@ export function WorkspaceShell() {
 
   async function handleDeleteFolderSection(section: FolderContentSection) {
     if (auth.role !== "admin" || !activePage || !activePageIsFolder) return;
-    // Keep all files safe: clear group_section_id so they move to the general list.
     const affectedChildren = pagesRef.current.filter(
       (p) =>
         p.parent_id === activePage.id &&
@@ -1358,6 +1127,12 @@ export function WorkspaceShell() {
       activePage.content_loaded === false
         ? (await ensurePageContentLoaded(activePage.id)) ?? activePage
         : activePage;
+
+    await savePageVersionSnapshot(
+      hydratedFolder,
+      "ai-batch",
+      `Sebelum menerapkan ${parsed.items.length} file struktur AI`
+    );
 
     const nextSections: FolderContentSection[] = [
       ...getFolderContentSections(hydratedFolder),
@@ -1440,6 +1215,11 @@ export function WorkspaceShell() {
               existing.content_loaded === false
                 ? (await ensurePageContentLoaded(existing.id)) ?? existing
                 : existing;
+            await savePageVersionSnapshot(
+              hydratedExisting,
+              "ai-batch",
+              `Sebelum diperbarui oleh Struktur AI (${hydratedFolder.title})`
+            );
             const existingMeta = !Array.isArray(hydratedExisting.blocks)
               ? { ...(hydratedExisting.blocks?.meta ?? {}) }
               : {};
@@ -1522,7 +1302,7 @@ export function WorkspaceShell() {
     } finally {
       if (touchedPages.length > 0) {
         try {
-          await upsertCachedPages(touchedPages);
+          await upsertCachedPages(touchedPages, { force: true });
         } catch {
           // Local cache write failure should not mask primary operation result.
         }
@@ -1557,7 +1337,6 @@ export function WorkspaceShell() {
     inFlightTransferRef.current = true;
     setErrorMessage(null);
     try {
-      // Order ancestors before descendants so parent_id foreign keys succeed on empty databases.
       const byId = new Map(restoredPages.map((p) => [p.id, p]));
       const depthCache = new Map<string, number>();
       const calcDepth = (id: string, seen = new Set<string>()): number => {
@@ -1661,60 +1440,68 @@ export function WorkspaceShell() {
       : undefined;
     const clonedBlocks = serializeBlocksToDoc(
       cloneBlocksWithFreshIds(parseBlocksFromPage(source)),
-      existingMeta ? { ...existingMeta } : undefined
+      existingMeta
     );
-    await persistAdminCreate({
-      id: crypto.randomUUID(),
-      parent_id: source.parent_id,
-      slug: buildSlug(title),
-      title,
-      icon: source.icon,
-      cover_url: source.cover_url,
-      content_md: source.content_md,
-      blocks: clonedBlocks,
-      position: pagesRef.current.length,
-      is_published: source.is_published,
-      deleted_at: null,
-    });
+    await persistAdminCreate(
+      {
+        id: crypto.randomUUID(),
+        parent_id: source.parent_id,
+        slug: buildSlug(title),
+        title,
+        icon: source.icon,
+        cover_url: source.cover_url,
+        content_md: source.content_md,
+        blocks: clonedBlocks,
+        position: pagesRef.current.length,
+        is_published: source.is_published,
+        deleted_at: null,
+      },
+      false
+    );
   }
 
-  async function handleMoveToTrash(target: WorkspacePage) {
+  async function handleMoveToTrash(page: WorkspacePage) {
     if (auth.role !== "admin") return;
     setErrorMessage(null);
-    const now = new Date().toISOString();
     const allPages = pagesRef.current;
-    const idsToTrash = collectSubtreeIds(allPages, [target.id]);
-    const targets = allPages.filter((item) => idsToTrash.has(item.id) && !item.deleted_at);
+    const isFolder = isFolderPage(page);
+    const affectedIds = isFolder
+      ? collectSubtreeIds(allPages, [page.id])
+      : new Set<string>([page.id]);
+    const targets = allPages.filter(
+      (item) => affectedIds.has(item.id) && !item.deleted_at
+    );
     if (targets.length === 0) return;
 
+    const deletedAt = new Date().toISOString();
     try {
       const updatedMap = new Map<string, WorkspacePage>();
       for (const item of targets) {
         const updated = supabaseReady
-          ? await updateRemotePage(item.id, { deleted_at: now })
-          : { ...item, deleted_at: now, updated_at: now };
-        await upsertCachedPage(updated);
+          ? await updateRemotePage(item.id, { deleted_at: deletedAt })
+          : { ...item, deleted_at: deletedAt, updated_at: deletedAt };
         updatedMap.set(updated.id, updated);
       }
 
+      await upsertCachedPages(Array.from(updatedMap.values()), { force: true });
       setPages((prev) => {
         const next = prev.map((item) => updatedMap.get(item.id) ?? item);
         saveOfflinePagesSnapshot(next);
         return next;
       });
 
-      if (activePageId && idsToTrash.has(activePageId)) {
-        navigateToTarget(target.parent_id ?? null);
+      if (activePageId && affectedIds.has(activePageId)) {
+        navigateToTarget(page.parent_id ?? null);
       }
-      if (sidePeekPage && idsToTrash.has(sidePeekPage.id)) {
+      if (sidePeekPage && affectedIds.has(sidePeekPage.id)) {
         setSidePeekPage(null);
       }
 
-      const childCount = targets.length - 1;
+      const childCount = Math.max(0, targets.length - 1);
       setSyncMessage(
         childCount > 0
-          ? `Folder "${target.title}" beserta ${childCount} file materi dipindahkan ke Sampah.`
-          : `"${target.title}" dipindahkan ke Sampah.`
+          ? `"${page.title}" beserta ${childCount} item di dalamnya dipindahkan ke Sampah.`
+          : `"${page.title}" dipindahkan ke Sampah.`
       );
     } catch (error) {
       setErrorMessage(
@@ -1723,39 +1510,38 @@ export function WorkspaceShell() {
     }
   }
 
-  async function handleRestoreFromTrash(target: WorkspacePage) {
+  async function handleRestoreFromTrash(page: WorkspacePage) {
     if (auth.role !== "admin") return;
     setErrorMessage(null);
-    const now = new Date().toISOString();
     const allPages = pagesRef.current;
-    const allById = new Map(allPages.map((p) => [p.id, p]));
+    const target = allPages.find((item) => item.id === page.id) ?? page;
+    const activeFolders = allPages.filter(
+      (item) => !item.deleted_at && isFolderPage(item)
+    );
+    const parentIsActive = Boolean(
+      target.parent_id && activeFolders.some((f) => f.id === target.parent_id)
+    );
+    const fallbackFolder = activeFolders[0] ?? null;
+    const now = new Date().toISOString();
 
     try {
-      const originalParent = target.parent_id ? allById.get(target.parent_id) ?? null : null;
-      const parentIsActive =
-        target.parent_id === null ||
-        Boolean(originalParent && !originalParent.deleted_at && !isSectionPage(originalParent));
-      const fallbackFolder = !parentIsActive ? rootFolders[0] ?? null : null;
-
-      // Case 1: Restoring a Folder or Sub-Folder -> cascade restore all trashed descendants (shallowest first).
       if (isFolderPage(target)) {
-        const idsToRestore = collectSubtreeIds(allPages, [target.id]);
-        const targets = allPages
-          .filter((item) => idsToRestore.has(item.id) && Boolean(item.deleted_at))
-          .sort((a, b) => getPageDepth(a, allById) - getPageDepth(b, allById));
-
+        const subtreeIds = collectSubtreeIds(allPages, [target.id]);
+        const targets = allPages.filter(
+          (item) => subtreeIds.has(item.id) && Boolean(item.deleted_at)
+        );
         const updatedMap = new Map<string, WorkspacePage>();
         for (const item of targets) {
           const patch =
-            item.id === target.id && !parentIsActive
-              ? { deleted_at: null, parent_id: fallbackFolder ? fallbackFolder.id : null }
+            item.id === target.id && target.parent_id !== null && !parentIsActive
+              ? { deleted_at: null, parent_id: null }
               : { deleted_at: null };
           const updated = supabaseReady
             ? await updateRemotePage(item.id, patch)
             : { ...item, ...patch, updated_at: now };
-          await upsertCachedPage(updated);
           updatedMap.set(updated.id, updated);
         }
+        await upsertCachedPages(Array.from(updatedMap.values()), { force: true });
         setPages((prev) => {
           const next = prev.map((item) => updatedMap.get(item.id) ?? item);
           saveOfflinePagesSnapshot(next);
@@ -1770,7 +1556,6 @@ export function WorkspaceShell() {
         return;
       }
 
-      // Case 2: Restoring a single File Material -> verify parent folder is active; otherwise reparent safely.
       const patch = parentIsActive
         ? { deleted_at: null }
         : { deleted_at: null, parent_id: fallbackFolder ? fallbackFolder.id : null };
@@ -1778,7 +1563,7 @@ export function WorkspaceShell() {
       const updated = supabaseReady
         ? await updateRemotePage(target.id, patch)
         : { ...target, ...patch, updated_at: now };
-      await upsertCachedPage(updated);
+      await upsertCachedPage(updated, { force: true });
       setPages((prev) => {
         const next = prev.map((item) => (item.id === updated.id ? updated : item));
         saveOfflinePagesSnapshot(next);
@@ -1804,7 +1589,6 @@ export function WorkspaceShell() {
     const allPages = pagesRef.current;
     const allById = new Map(allPages.map((p) => [p.id, p]));
     const idsToDelete = collectSubtreeIds(allPages, [page.id]);
-    // Delete deepest descendants first, then parent folder, to leave zero orphaned rows.
     const orderedTargets = allPages
       .filter((item) => idsToDelete.has(item.id))
       .sort((a, b) => getPageDepth(b, allById) - getPageDepth(a, allById));
@@ -1844,188 +1628,89 @@ export function WorkspaceShell() {
     }
   }
 
-  async function handleCopyLink(page: WorkspacePage) {
+  async function handleCopyLink(page: WorkspacePage, readOnlyShare = true) {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
     url.searchParams.set("page", page.slug);
+    if (readOnlyShare) {
+      url.searchParams.set("share", "1");
+    } else {
+      url.searchParams.delete("share");
+    }
     try {
       await navigator.clipboard?.writeText(url.toString());
-      setSyncMessage(`Tautan untuk "${page.title}" disalin.`);
+      setSyncMessage(`Tautan baca "${page.title}" disalin.`);
     } catch {
       setErrorMessage("Browser menolak akses papan klip untuk menyalin tautan.");
     }
   }
 
-  useEffect(() => {
-    const timers = saveTimersRef.current;
-    const controllers = saveAbortControllersRef.current;
-    return () => {
-      for (const timerId of timers.values()) {
-        window.clearTimeout(timerId);
-      }
-      timers.clear();
-      for (const controller of controllers.values()) {
-        controller.abort();
-      }
-      controllers.clear();
-    };
-  }, []);
-
-  // Warn before closing tab while edits are still syncing or failed to sync.
-  useEffect(() => {
-    if (saveState !== "saving" && saveState !== "error") return;
-    function onBeforeUnload(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = "";
+  async function handleExportMikrotikRsc(page: WorkspacePage) {
+    const source =
+      page.content_loaded === false
+        ? (await ensurePageContentLoaded(page.id)) ?? page
+        : page;
+    const script = blocksToMikrotikRsc(source.title, parseBlocksFromPage(source));
+    if (!script) {
+      setSyncMessage(
+        `Tidak ada perintah CLI MikroTik/WinBox pada halaman "${source.title}".`
+      );
+      return;
     }
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [saveState]);
+    downloadTextFile(`${source.slug}.rsc`, script, "text/plain");
+    setSyncMessage(`Script RouterOS "${source.slug}.rsc" berhasil diekspor.`);
+  }
 
-  const pushPagePatchToCloud = useCallback(
-    (pageId: string, patch: PageSyncPatch, expectedSeq?: number): Promise<void> => {
-      if (!isSupabaseConfigured()) {
-        if (
-          saveTimersRef.current.size === 0 &&
-          pendingCloudSavesRef.current === 0 &&
-          failedPatchesRef.current.size === 0
-        ) {
-          setSaveState("saved");
-        }
-        return Promise.resolve();
-      }
+  async function handleSavePreAiSnapshot(
+    reason: "ai-notes" | "bulk-replace",
+    summary: string
+  ) {
+    if (!activePage || activePageIsFolder) return;
+    const hydrated =
+      activePage.content_loaded === false
+        ? (await ensurePageContentLoaded(activePage.id)) ?? activePage
+        : activePage;
+    await savePageVersionSnapshot(hydrated, reason, summary);
+  }
 
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        failedPatchesRef.current.set(pageId, {
-          ...(failedPatchesRef.current.get(pageId) ?? {}),
-          ...patch,
-        });
-        setSaveState("error");
-        return Promise.resolve();
-      }
-
-      const previousController = saveAbortControllersRef.current.get(pageId);
-      if (previousController) {
-        previousController.abort();
-      }
-      const controller = new AbortController();
-      saveAbortControllersRef.current.set(pageId, controller);
-      const seq = expectedSeq ?? (pageSyncSeqRef.current.get(pageId) ?? 0);
-
-      pendingCloudSavesRef.current += 1;
-      const promise = updateRemotePage(pageId, patch, controller.signal)
-        .then((updated) => {
-          if (controller.signal.aborted) return;
-          // Guard against stale response overwriting a newer local edit in IndexedDB.
-          if ((pageSyncSeqRef.current.get(pageId) ?? 0) !== seq) return;
-          failedPatchesRef.current.delete(pageId);
-          void upsertCachedPage(updated);
-        })
-        .catch((error) => {
-          if (
-            controller.signal.aborted ||
-            (error instanceof Error && error.name === "AbortError")
-          ) {
-            return;
-          }
-          failedPatchesRef.current.set(pageId, {
-            ...(failedPatchesRef.current.get(pageId) ?? {}),
-            ...patch,
-          });
-          setSaveState("error");
-        })
-        .finally(() => {
-          if (saveAbortControllersRef.current.get(pageId) === controller) {
-            saveAbortControllersRef.current.delete(pageId);
-          }
-          pendingCloudSavesRef.current = Math.max(0, pendingCloudSavesRef.current - 1);
-          inFlightCloudSavesRef.current.delete(promise);
-          if (saveTimersRef.current.size === 0 && pendingCloudSavesRef.current === 0) {
-            setSaveState(failedPatchesRef.current.size > 0 ? "error" : "saved");
-          }
-        });
-      inFlightCloudSavesRef.current.add(promise);
-      return promise;
-    },
-    []
-  );
-
-  const retryFailedCloudSaves = useCallback(async () => {
-    const failedEntries = Array.from(failedPatchesRef.current.entries());
-    if (failedEntries.length === 0) return;
-    failedPatchesRef.current.clear();
-    setErrorMessage(null);
-    setSaveState("saving");
-    await Promise.all(
-      failedEntries.map(([pageId, patch]) => pushPagePatchToCloud(pageId, patch))
+  async function handleRestoreVersion(snapshot: PageVersionSnapshot) {
+    if (auth.role !== "admin" || !activePage) return;
+    const hydrated =
+      activePage.content_loaded === false
+        ? (await ensurePageContentLoaded(activePage.id)) ?? activePage
+        : activePage;
+    await savePageVersionSnapshot(
+      hydrated,
+      "restore",
+      `Backup sebelum pulihkan versi ${new Date(snapshot.created_at).toLocaleTimeString("id-ID")}`
     );
-  }, [pushPagePatchToCloud]);
-  retryFailedCloudSavesRef.current = retryFailedCloudSaves;
 
-  const flushPendingCloudSync = useCallback(async () => {
-    const queued = Array.from(pendingPatchesRef.current.entries());
-    pendingPatchesRef.current.clear();
-    const failed = Array.from(failedPatchesRef.current.entries());
-    failedPatchesRef.current.clear();
-
-    const combined = new Map<string, PageSyncPatch>();
-    for (const [pageId, patch] of failed) {
-      combined.set(pageId, patch);
-    }
-    for (const [pageId, patch] of queued) {
-      const timerId = saveTimersRef.current.get(pageId);
-      if (timerId) {
-        window.clearTimeout(timerId);
-        saveTimersRef.current.delete(pageId);
-      }
-      combined.set(pageId, { ...(combined.get(pageId) ?? {}), ...patch });
-    }
-
-    const newlyStarted = Array.from(combined.entries()).map(([pageId, patch]) =>
-      pushPagePatchToCloud(pageId, patch)
+    const restoredBlocks = cloneBlocksWithFreshIds(
+      parseBlocksFromPage({
+        ...hydrated,
+        title: snapshot.title,
+        content_md: snapshot.content_md,
+        blocks: snapshot.blocks,
+      })
     );
-    await Promise.all([
-      ...newlyStarted,
-      ...Array.from(inFlightCloudSavesRef.current),
-    ]);
-  }, [pushPagePatchToCloud]);
+    const currentMeta = !Array.isArray(hydrated.blocks)
+      ? hydrated.blocks?.meta
+      : undefined;
+    const nextDoc = serializeBlocksToDoc(restoredBlocks, currentMeta);
+    const nextContentMd =
+      blocksToPlainText(restoredBlocks) || snapshot.content_md;
 
-  const scheduleCloudSync = useCallback(
-    (pageId: string, patch: PageSyncPatch) => {
-      setSaveState("saving");
-      const nextSeq = (pageSyncSeqRef.current.get(pageId) ?? 0) + 1;
-      pageSyncSeqRef.current.set(pageId, nextSeq);
-
-      const mergedPatch: PageSyncPatch = {
-        ...(failedPatchesRef.current.get(pageId) ?? {}),
-        ...(pendingPatchesRef.current.get(pageId) ?? {}),
-        ...patch,
-      };
-      failedPatchesRef.current.delete(pageId);
-      pendingPatchesRef.current.set(pageId, mergedPatch);
-
-      const activeController = saveAbortControllersRef.current.get(pageId);
-      if (activeController) {
-        activeController.abort();
-        saveAbortControllersRef.current.delete(pageId);
-      }
-
-      const existingTimer = saveTimersRef.current.get(pageId);
-      if (existingTimer) {
-        window.clearTimeout(existingTimer);
-      }
-
-      const timerId = window.setTimeout(() => {
-        saveTimersRef.current.delete(pageId);
-        const latestPatch = pendingPatchesRef.current.get(pageId);
-        pendingPatchesRef.current.delete(pageId);
-        if (!latestPatch) return;
-        void pushPagePatchToCloud(pageId, latestPatch, nextSeq);
-      }, CLOUD_SYNC_DEBOUNCE_MS);
-      saveTimersRef.current.set(pageId, timerId);
-    },
-    [pushPagePatchToCloud]
-  );
+    await persistAdminPatch(
+      hydrated,
+      {
+        title: snapshot.title,
+        blocks: nextDoc,
+        content_md: nextContentMd,
+      },
+      `Versi "${snapshot.title}" berhasil dipulihkan.`
+    );
+    setEditorRevision((prev) => prev + 1);
+  }
 
   const handleSaveEditorContent = useCallback(
     (pageId: string, json: TiptapDocument, plainText: string) => {
@@ -2258,8 +1943,6 @@ export function WorkspaceShell() {
       ? targetFolder.is_published
       : homeTab === "public";
 
-    // When importing a single exported folder into an active folder, merge its sections
-    // and attach its children directly under the active folder.
     let itemsToCreate = liveImported;
     let flattenedRootId: string | null = null;
     const sectionIdRemap = new Map<string, string>();
@@ -2298,7 +1981,6 @@ export function WorkspaceShell() {
       idMap.set(item.id, crypto.randomUUID());
     }
 
-    // Order parents before children so Supabase parent_id foreign keys succeed.
     const itemById = new Map(itemsToCreate.map((item) => [item.id, item]));
     const depthCache = new Map<string, number>();
     const calcDepth = (id: string, seen = new Set<string>()): number => {
@@ -2385,7 +2067,7 @@ export function WorkspaceShell() {
       createdList.push(created);
     }
 
-    await upsertCachedPages(createdList);
+    await upsertCachedPages(createdList, { force: true });
     setPages((prev) => {
       const next = [...prev, ...createdList];
       pagesRef.current = next;
@@ -2638,506 +2320,144 @@ export function WorkspaceShell() {
         Lompat ke konten utama
       </a>
 
-      {focusMode ? (
-        <div className="fixed right-4 top-4 z-30">
-          <button
-            type="button"
-            onClick={() => setFocusMode(false)}
-            className="flex min-h-[40px] items-center gap-2 rounded-[6px] border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)] shadow-md hover:bg-[var(--bg-hover)]"
-          >
-            <Minimize2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            <span>Keluar Mode Fokus</span>
-          </button>
-        </div>
-      ) : (
-        <header className="sticky top-0 z-40 flex items-center justify-between gap-1 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-canvas)]/90 px-2 py-2 backdrop-blur-md sm:gap-1.5 sm:px-4 md:px-6">
-          <div className="flex shrink-0 items-center gap-0.5 md:min-w-0 md:flex-1 md:shrink md:gap-1 md:overflow-hidden">
-            {activePage ? (
-              <>
-                {/* Mobile (< md): Home + compact history controls, never clipped */}
-                <nav
-                  aria-label="Navigasi riwayat halaman"
-                  className="flex shrink-0 items-center gap-0.5 md:hidden"
-                >
-                  <button
-                    type="button"
-                    onClick={navigateToHome}
-                    aria-label="Kembali ke Beranda"
-                    title="Beranda"
-                    className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:h-9 sm:w-9"
-                  >
-                    <Home className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleHistoryBack}
-                    aria-label="Kembali ke halaman sebelumnya"
-                    title="Kembali"
-                    className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:h-9 sm:w-9"
-                  >
-                    <ChevronLeft className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canGoForward}
-                    onClick={handleHistoryForward}
-                    aria-label="Maju ke halaman berikutnya"
-                    title="Maju"
-                    className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 sm:h-9 sm:w-9"
-                  >
-                    <ChevronRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                </nav>
-
-                {/* Desktop (>= md): full hierarchical clickable breadcrumb */}
-                <nav
-                  aria-label="Navigasi hierarki halaman"
-                  className="hidden min-w-0 items-center gap-1 text-sm md:flex"
-                >
-                  <button
-                    type="button"
-                    onClick={navigateToHome}
-                    aria-label="Beranda CLOUDNOTE"
-                    className="flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 font-editorial text-sm font-semibold uppercase tracking-wider text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-                  >
-                    <BookOpen className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-                    <span>CLOUDNOTE</span>
-                  </button>
-
-                  {activeAncestors.map((ancestor) => (
-                    <span
-                      key={ancestor.id}
-                      className="inline-flex min-w-0 items-center gap-1"
-                    >
-                      <span aria-hidden="true" className="shrink-0 text-[var(--text-secondary)]/55">
-                        /
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => navigateToPage(ancestor.id)}
-                        title={ancestor.title}
-                        className="flex min-h-[34px] max-w-[180px] items-center gap-1.5 rounded-[6px] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <PageIcon
-                          icon={ancestor.icon}
-                          fallback="folder"
-                          className="h-3.5 w-3.5 shrink-0"
-                        />
-                        <span className="truncate">{ancestor.title}</span>
-                      </button>
-                    </span>
-                  ))}
-
-                  <span aria-hidden="true" className="shrink-0 text-[var(--text-secondary)]/55">
-                    /
-                  </span>
-                  <span
-                    aria-current="page"
-                    title={activePage.title}
-                    className="flex min-h-[34px] min-w-0 max-w-[140px] items-center gap-1.5 px-2 text-xs font-medium text-[var(--text-primary)] sm:max-w-[240px]"
-                  >
-                    <PageIcon
-                      icon={activePage.icon}
-                      fallback={activePageIsFolder ? "folder" : "file"}
-                      className="h-3.5 w-3.5 shrink-0"
-                    />
-                    <span className="max-w-[140px] truncate sm:max-w-[240px]">
-                      {activePage.title}
-                    </span>
-                  </span>
-                </nav>
-              </>
-            ) : (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={navigateToHome}
-                  aria-label="Beranda CLOUDNOTE"
-                  className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 font-editorial text-sm font-semibold uppercase tracking-wider text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  <BookOpen className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-                  <span>CLOUDNOTE</span>
-                </button>
-                {canGoForward && (
-                  <button
-                    type="button"
-                    onClick={handleHistoryForward}
-                    aria-label="Maju ke halaman sebelumnya dibuka"
-                    title="Maju"
-                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:hidden"
-                  >
-                    <ChevronRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-            {isOffline && (
-              <span
-                role="status"
-                aria-live="polite"
-                title="Koneksi terputus. Menampilkan cache baca offline."
-                className="inline-flex items-center gap-1 rounded-full border border-[#F2994A]/45 bg-[#F2994A]/14 px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] sm:mr-1 sm:px-2.5"
-              >
-                <WifiOff className="h-3 w-3 shrink-0 text-[#F2994A]" strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden sm:inline">Mode Offline</span>
-              </span>
-            )}
-
-            {auth.role === "admin" && activePage && saveState !== "idle" && (
-              saveState === "error" ? (
-                <button
-                  type="button"
-                  onClick={() => void retryFailedCloudSaves()}
-                  aria-label="Gagal menyimpan perubahan. Klik untuk mencoba lagi."
-                  title="Gagal menyinkronkan ke database. Klik untuk mencoba lagi."
-                  className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-[var(--danger)]/45 bg-[var(--danger-bg)] px-2 py-1 text-[11px] font-medium text-[var(--danger)] transition-colors hover:opacity-90 sm:mr-1 sm:px-2.5"
-                >
-                  <AlertCircle className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-                  <span>Gagal</span>
-                  <span className="hidden md:inline">• Coba lagi</span>
-                </button>
-              ) : (
-                <span
-                  role="status"
-                  aria-live="polite"
-                  title={
-                    saveState === "saving"
-                      ? "Sedang menyimpan perubahan ke database..."
-                      : "Seluruh perubahan telah tersimpan"
-                  }
-                  className="hidden items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] sm:mr-1 sm:inline-flex sm:px-2.5"
-                >
-                  {saveState === "saving" ? (
-                    <>
-                      <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
-                      <span className="hidden md:inline">Menyimpan...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Check className="h-3 w-3 text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
-                      <span className="hidden md:inline">Tersimpan</span>
-                    </>
-                  )}
-                </span>
-              )
-            )}
-
-            {auth.role === "admin" && activePage && (
-              <button
-                type="button"
-                onClick={() => void handleTogglePublish(activePage)}
-                aria-pressed={activePage.is_published}
-                aria-label={
-                  activePage.is_published
-                    ? "Status Publik. Klik untuk ubah ke Pribadi."
-                    : "Status Pribadi. Klik untuk publikasikan."
-                }
-                title={
-                  activePage.is_published
-                    ? "Tampil untuk pengunjung dan tersinkronisasi ke Supabase. Klik untuk ubah ke Pribadi."
-                    : "Draf pribadi hanya untuk Admin. Klik untuk publikasikan."
-                }
-                className={`inline-flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-full border px-1.5 text-xs font-medium transition-colors sm:mr-1 sm:min-h-[32px] sm:min-w-0 sm:px-3 ${
-                  activePage.is_published
-                    ? "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent)] hover:bg-[var(--accent)]/20"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {activePage.is_published ? (
-                  <>
-                    <Globe className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="hidden sm:inline">Publik</span>
-                  </>
-                ) : (
-                  <>
-                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="hidden sm:inline">Pribadi (Lokal)</span>
-                  </>
-                )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setCommandOpen(true)}
-              aria-label="Cari cepat (Ctrl+K)"
-              title="Cari cepat (Ctrl+K)"
-              className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
-            >
-              <Search className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setToolsModalOpen(true)}
-              aria-label="Buka Tools Jaringan"
-              title="Tools Jaringan (Subnetting, Biner/Hexa, Bandwidth)"
-              className="flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-[6px] px-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px] sm:px-2.5"
-            >
-              <Wrench className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span className="hidden sm:inline">Tools</span>
-            </button>
-
-            {auth.role === "admin" && (
-              <button
-                type="button"
-                onClick={() => setTrashModalOpen(true)}
-                aria-label={`Buka Kotak Sampah (${trashedPages.length})`}
-                title={`Kotak Sampah (${trashedPages.length})`}
-                className="relative hidden min-h-[36px] min-w-[36px] items-center justify-center gap-1 rounded-[6px] px-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:flex"
-              >
-                <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                {trashedPages.length > 0 && (
-                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--accent)]">
-                    {trashedPages.length}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {activePage && activeMark && (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void updateMark(activePage.id, {
-                      is_pinned: !activeMark.is_pinned,
-                    })
-                  }
-                  aria-pressed={activeMark.is_pinned}
-                  aria-label={activeMark.is_pinned ? "Lepas sematan" : "Sematkan"}
-                  title="Sematkan di perangkat ini"
-                  className={`hidden min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-2 text-xs transition-colors md:flex ${
-                    activeMark.is_pinned
-                      ? "bg-[var(--bg-active)] font-medium text-[var(--accent)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <Pin className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span className="hidden lg:inline">
-                    {activeMark.is_pinned ? "Disematkan" : "Sematkan"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    void updateMark(activePage.id, {
-                      read_status: NEXT_READ_STATUS[activeMark.read_status],
-                    })
-                  }
-                  aria-label={READ_STATUS_LABEL[activeMark.read_status]}
-                  title="Ubah status baca lokal di perangkat ini"
-                  className={`hidden min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-[6px] px-2 text-xs transition-colors md:flex ${
-                    activeMark.read_status !== "none"
-                      ? "bg-[var(--bg-active)] font-medium text-[var(--accent)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <CheckCircle2
-                    className="h-3.5 w-3.5"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <span className="hidden lg:inline">
-                    {READ_STATUS_LABEL[activeMark.read_status]}
-                  </span>
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void syncFromSupabase(auth.role === "admin")}
-              disabled={syncing}
-              title="Sinkronkan ulang catatan dari Supabase"
-              aria-label="Sinkronkan catatan"
-              className="flex min-h-[34px] min-w-[34px] items-center justify-center gap-1.5 rounded-[6px] px-1 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60 sm:min-h-[36px] sm:min-w-[36px] sm:px-2.5"
-            >
-              <RefreshCw
-                className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${syncing ? "animate-spin" : ""}`}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <span className="hidden xl:inline">
-                {syncing ? "Sync..." : "Sync"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleToggleTheme()}
-              aria-label={
-                theme === "light"
-                  ? "Aktifkan mode gelap"
-                  : "Aktifkan mode terang"
+      <WorkspaceHeader
+        role={auth.role}
+        theme={theme}
+        focusMode={focusMode}
+        isOffline={isOffline}
+        syncing={syncing}
+        saveState={saveState}
+        activePage={activePage}
+        activePageIsFolder={activePageIsFolder}
+        activeAncestors={activeAncestors}
+        activeMark={activeMark}
+        isPageLocked={isPageLocked}
+        canGoForward={canGoForward}
+        trashCount={trashedPages.length}
+        supabaseReady={supabaseReady}
+        onExitFocusMode={() => setFocusMode(false)}
+        onNavigateHome={navigateToHome}
+        onNavigatePage={navigateToPage}
+        onHistoryBack={handleHistoryBack}
+        onHistoryForward={handleHistoryForward}
+        onRetryFailedCloudSaves={() => void retryFailedCloudSaves()}
+        onTogglePublish={(page) => void handleTogglePublish(page)}
+        onOpenCommand={() => setCommandOpen(true)}
+        onOpenTools={() => setToolsModalOpen(true)}
+        onOpenTrash={() => setTrashModalOpen(true)}
+        onUpdateMark={(id, patch) => void updateMark(id, patch)}
+        onSyncNow={() => void syncFromSupabase(auth.role === "admin")}
+        onToggleTheme={() => void handleToggleTheme()}
+        onOpenLogin={() => setLoginModalOpen(true)}
+        onLogout={() => void handleLogout()}
+        hasPinSession={auth.role === "guest" && pinUnlockedIds.size > 0}
+        onExitPinSession={() => void handleExitPinSession()}
+        onChangeFont={(font: PageFont) => {
+          if (activePage) void updateMark(activePage.id, { font_family: font });
+        }}
+        onChangeFontSize={(size: PageFontSize) => {
+          if (activePage) {
+            void updateMark(activePage.id, {
+              font_size: size,
+              small_text: size === "sm",
+            });
+          }
+        }}
+        onToggleFullWidth={() => {
+          if (activePage && activeMark) {
+            void updateMark(activePage.id, { full_width: !activeMark.full_width });
+          }
+        }}
+        onToggleFocusMode={() => setFocusMode((prev) => !prev)}
+        onTogglePin={
+          activePage && activeMark
+            ? () => void updateMark(activePage.id, { is_pinned: !activeMark.is_pinned })
+            : undefined
+        }
+        onToggleLock={
+          activePage && activeMark
+            ? () => {
+                const nextLocked = !Boolean(activeMark.is_locked);
+                void updateMark(activePage.id, { is_locked: nextLocked });
+                setSyncMessage(
+                  nextLocked
+                    ? "Halaman dikunci ke Mode Baca."
+                    : "Kunci halaman dibuka. Mode edit aktif."
+                );
               }
-              title={theme === "light" ? "Mode Gelap" : "Mode Terang"}
-              className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-[6px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px]"
-            >
-              {theme === "light" ? (
-                <Moon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <Sun className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </button>
-
-            <PageDisplayMenu
-              role={auth.role}
-              hasActivePage={Boolean(activePage && activeMark)}
-              activePageIsFolder={activePageIsFolder}
-              fontFamily={activeMark?.font_family ?? "sans"}
-              fontSize={activeFontSize}
-              fullWidth={activeMark?.full_width ?? false}
-              focusMode={focusMode}
-              isPinned={activeMark?.is_pinned}
-              isLocked={isPageLocked}
-              readStatusLabel={
-                activeMark ? READ_STATUS_LABEL[activeMark.read_status] : undefined
+            : undefined
+        }
+        onCopyLink={activePage ? () => void handleCopyLink(activePage, true) : undefined}
+        onExportMikrotikRsc={
+          activePage ? () => void handleExportMikrotikRsc(activePage) : undefined
+        }
+        onExportMarkdown={
+          activePage
+            ? () => {
+                void (async () => {
+                  const source =
+                    activePage.content_loaded === false
+                      ? (await ensurePageContentLoaded(activePage.id)) ?? activePage
+                      : activePage;
+                  const md = blocksToMarkdown(source.title, parseBlocksFromPage(source));
+                  downloadTextFile(`${source.slug}.md`, md, "text/markdown");
+                  setSyncMessage(`"${source.title}" diekspor ke Markdown.`);
+                })();
               }
-              trashCount={trashedPages.length}
-              onChangeFont={(font: PageFont) => {
-                if (!activePage) return;
-                void updateMark(activePage.id, { font_family: font });
-              }}
-              onChangeFontSize={(size: PageFontSize) => {
-                if (!activePage) return;
-                void updateMark(activePage.id, {
-                  font_size: size,
-                  small_text: size === "sm",
+            : undefined
+        }
+        onExportContextJson={() => void handleExportContextJson()}
+        onImportContextJson={
+          auth.role === "admin"
+            ? () => contextJsonInputRef.current?.click()
+            : undefined
+        }
+        onPrintPage={activePage ? () => window.print() : undefined}
+        onOpenVersionHistory={
+          auth.role === "admin" && activePage && !activePageIsFolder
+            ? () => setVersionHistoryOpen(true)
+            : undefined
+        }
+        onEditTitleAndIcon={
+          activePage
+            ? () => setMaterialModal({ mode: "edit", page: activePage })
+            : undefined
+        }
+        onInsertAllBlocksShowcase={
+          activePage && !activePageIsFolder && !isPageLocked
+            ? () => {
+                void handleSavePreAiSnapshot(
+                  "bulk-replace",
+                  "Sebelum menyisipkan Template Uji Semua Blok"
+                ).then(() => {
+                  window.dispatchEvent(new CustomEvent("shanz:insert-showcase-blocks"));
                 });
-              }}
-              onToggleFullWidth={() => {
-                if (!activePage || !activeMark) return;
-                void updateMark(activePage.id, {
-                  full_width: !activeMark.full_width,
+              }
+            : undefined
+        }
+        onClearAllBlocks={
+          activePage && !activePageIsFolder && !isPageLocked
+            ? () => {
+                void handleSavePreAiSnapshot(
+                  "bulk-replace",
+                  "Sebelum menghapus seluruh blok di halaman"
+                ).then(() => {
+                  window.dispatchEvent(new CustomEvent("shanz:clear-editor-blocks"));
                 });
-              }}
-              onToggleFocusMode={() => setFocusMode((prev) => !prev)}
-              onTogglePin={
-                activePage && activeMark
-                  ? () =>
-                      void updateMark(activePage.id, {
-                        is_pinned: !activeMark.is_pinned,
-                      })
-                  : undefined
               }
-              onToggleLock={
-                activePage && activeMark
-                  ? () => {
-                      const nextLocked = !Boolean(activeMark.is_locked);
-                      void updateMark(activePage.id, { is_locked: nextLocked });
-                      setSyncMessage(
-                        nextLocked
-                          ? "Halaman dikunci ke Mode Baca."
-                          : "Kunci halaman dibuka. Mode edit aktif."
-                      );
-                    }
-                  : undefined
-              }
-              onCycleReadStatus={
-                activePage && activeMark
-                  ? () =>
-                      void updateMark(activePage.id, {
-                        read_status: NEXT_READ_STATUS[activeMark.read_status],
-                      })
-                  : undefined
-              }
-              onCopyLink={
-                activePage ? () => void handleCopyLink(activePage) : undefined
-              }
-              onExportMarkdown={
-                activePage
-                  ? () => {
-                      void (async () => {
-                        const source =
-                          activePage.content_loaded === false
-                            ? (await ensurePageContentLoaded(activePage.id)) ?? activePage
-                            : activePage;
-                        const md = blocksToMarkdown(
-                          source.title,
-                          parseBlocksFromPage(source)
-                        );
-                        downloadTextFile(`${source.slug}.md`, md, "text/markdown");
-                        setSyncMessage(`"${source.title}" diekspor ke Markdown.`);
-                      })();
-                    }
-                  : undefined
-              }
-              onExportContextJson={() => void handleExportContextJson()}
-              onImportContextJson={
-                auth.role === "admin"
-                  ? () => contextJsonInputRef.current?.click()
-                  : undefined
-              }
-              onPrintPage={activePage ? () => window.print() : undefined}
-              onEditTitleAndIcon={
-                activePage
-                  ? () => setMaterialModal({ mode: "edit", page: activePage })
-                  : undefined
-              }
-              onInsertAllBlocksShowcase={
-                activePage && !activePageIsFolder && !isPageLocked
-                  ? () =>
-                      window.dispatchEvent(
-                        new CustomEvent("shanz:insert-showcase-blocks")
-                      )
-                  : undefined
-              }
-              onClearAllBlocks={
-                activePage && !activePageIsFolder && !isPageLocked
-                  ? () =>
-                      window.dispatchEvent(
-                        new CustomEvent("shanz:clear-editor-blocks")
-                      )
-                  : undefined
-              }
-              onDuplicatePage={
-                activePage
-                  ? () => void handleDuplicatePage(activePage)
-                  : undefined
-              }
-              onMoveToTrash={
-                activePage ? () => void handleMoveToTrash(activePage) : undefined
-              }
-              onOpenStorageUsage={
-                auth.role === "admin"
-                  ? () => setStorageUsageModalOpen(true)
-                  : undefined
-              }
-              onOpenTrash={() => setTrashModalOpen(true)}
-              onResetLocalMarks={() => void handleResetLocalMarks()}
-            />
-
-            {auth.role === "admin" ? (
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                aria-label="Keluar dari Mode Admin"
-                title="Keluar"
-                className="flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-[6px] px-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:min-h-[36px] sm:min-w-[36px] sm:px-2.5"
-              >
-                <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden sm:inline">Keluar</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setLoginModalOpen(true)}
-                aria-label="Masuk Mode Admin"
-                title="Masuk Admin"
-                className="flex min-h-[32px] min-w-[32px] items-center justify-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-1.5 text-xs font-medium text-[var(--accent-contrast)] transition-colors hover:bg-[var(--accent-hover)] sm:min-h-[36px] sm:min-w-[36px] sm:px-3"
-              >
-                <Lock className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden sm:inline">Masuk</span>
-              </button>
-            )}
-          </div>
-        </header>
-      )}
+            : undefined
+        }
+        onDuplicatePage={
+          activePage ? () => void handleDuplicatePage(activePage) : undefined
+        }
+        onMoveToTrash={
+          activePage ? () => void handleMoveToTrash(activePage) : undefined
+        }
+        onOpenStorageUsage={
+          auth.role === "admin" ? () => setStorageUsageModalOpen(true) : undefined
+        }
+        onResetLocalMarks={() => void handleResetLocalMarks()}
+      />
 
       <main
         id="konten-utama"
@@ -3150,11 +2470,7 @@ export function WorkspaceShell() {
             role="alert"
             className="mb-6 flex items-start gap-2.5 rounded-[8px] border border-[var(--danger)] bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]"
           >
-            <AlertCircle
-              className="mt-0.5 h-4 w-4 shrink-0"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <div>
               <p className="font-medium">Terjadi kendala</p>
               <p className="mt-1">{errorMessage}</p>
@@ -3246,6 +2562,22 @@ export function WorkspaceShell() {
 
             <PageProperties
               updatedAt={activePage.updated_at}
+              visibilityControl={
+                effectiveRole === "admin" ? (
+                  <VisibilitySelector
+                    visibility={getPageVisibility(activePage)}
+                    hasPin={
+                      !Array.isArray(activePage.blocks) &&
+                      Boolean(activePage.blocks?.meta?.has_pin)
+                    }
+                    isFolder={activePageIsFolder}
+                    onApply={(mode, opts) =>
+                      handleChangeVisibility(activePage, mode, opts)
+                    }
+                  />
+                ) : undefined
+              }
+              onCopyShareLink={() => void handleCopyLink(activePage, true)}
               extra={
                 activePageHeadings.length > 0 ? (
                   <MobileTocButton
@@ -3283,11 +2615,7 @@ export function WorkspaceShell() {
                         }
                         className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                       >
-                        <FolderPlus
-                          className="h-3.5 w-3.5 text-[var(--accent)]"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
+                        <FolderPlus className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                         <span>New Folder</span>
                       </button>
                       <button
@@ -3302,11 +2630,7 @@ export function WorkspaceShell() {
                         }
                         className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                       >
-                        <Plus
-                          className="h-3.5 w-3.5 text-[var(--accent)]"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
+                        <Plus className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                         <span>New File</span>
                       </button>
                       <button
@@ -3314,11 +2638,7 @@ export function WorkspaceShell() {
                         onClick={() => setSectionModal({ mode: "create" })}
                         className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                       >
-                        <ListPlus
-                          className="h-3.5 w-3.5 text-[var(--accent)]"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
+                        <ListPlus className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                         <span>New Section</span>
                       </button>
                       <button
@@ -3326,11 +2646,7 @@ export function WorkspaceShell() {
                         onClick={() => setFolderBatchModalOpen(true)}
                         className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-2.5 text-xs font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/15"
                       >
-                        <Sparkles
-                          className="h-3.5 w-3.5 shrink-0"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                         <span>Tempel Struktur AI</span>
                       </button>
                     </div>
@@ -3343,127 +2659,15 @@ export function WorkspaceShell() {
                         }
                         className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-2.5 text-xs font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/15"
                       >
-                        <Sparkles
-                          className="h-3.5 w-3.5 shrink-0"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                         <span>Tempel Catatan AI</span>
                       </button>
 
-                      <div ref={addBlockMenuRef} className="relative">
-                        <button
-                          type="button"
-                          onClick={() => setAddBlockMenuOpen((prev) => !prev)}
-                          aria-haspopup="menu"
-                          aria-expanded={addBlockMenuOpen}
-                          className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-                        >
-                          <Plus
-                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
-                            strokeWidth={1.75}
-                            aria-hidden="true"
-                          />
-                          <span>Tambah Blok</span>
-                        </button>
-
-                        {addBlockMenuOpen && (
-                          <>
-                            <div
-                              aria-hidden="true"
-                              onClick={() => setAddBlockMenuOpen(false)}
-                              className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] sm:hidden"
-                            />
-                            <div
-                              role="menu"
-                              aria-label="Pilih blok baru"
-                              className="pb-safe fixed inset-x-0 bottom-0 z-50 flex max-h-[60dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 shadow-2xl sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:z-40 sm:mt-1.5 sm:max-h-none sm:w-72 sm:max-w-[calc(100vw-2rem)] sm:rounded-[10px] sm:border sm:p-2 sm:shadow-lg"
-                            >
-                              <div className="mb-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 sm:hidden">
-                                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                                  Tambah Blok
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setAddBlockMenuOpen(false)}
-                                  aria-label="Tutup menu tambah blok"
-                                  className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                                >
-                                  <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                                </button>
-                              </div>
-                              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto sm:max-h-80">
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setAddBlockMenuOpen(false);
-                                    setAiNotesModal({ open: true, afterBlockId: null });
-                                  }}
-                                  className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] border border-[var(--accent)]/25 bg-[var(--accent)]/[0.08] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--accent)]/15 sm:min-h-[36px]"
-                                >
-                                  <Sparkles
-                                    className="h-4 w-4 shrink-0 text-[var(--accent)]"
-                                    strokeWidth={1.75}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="min-w-0 flex-1">
-                                    <span className="block font-medium text-[var(--accent)]">
-                                      Tempel Catatan AI
-                                    </span>
-                                    <span className="block truncate text-[11px] text-[var(--text-secondary)]">
-                                      Konversi Markdown AI menjadi blok otomatis
-                                    </span>
-                                  </span>
-                                </button>
-                                {BLOCK_MENU_GROUPS.map((group) => (
-                                  <div key={group.category}>
-                                    <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                                      {group.category}
-                                    </p>
-                                    <ul className="space-y-0.5">
-                                      {group.items.map((item) => {
-                                        const Icon = item.Icon;
-                                        return (
-                                          <li key={item.id}>
-                                            <button
-                                              type="button"
-                                              role="menuitem"
-                                              onClick={() => {
-                                                setAddBlockMenuOpen(false);
-                                                window.dispatchEvent(
-                                                  new CustomEvent("shanz:add-editor-block", {
-                                                    detail: { blockType: item.id },
-                                                  })
-                                                );
-                                              }}
-                                              className="flex min-h-[40px] w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:min-h-[36px]"
-                                            >
-                                              <Icon
-                                                className="h-4 w-4 shrink-0 text-[var(--accent)]"
-                                                strokeWidth={1.75}
-                                                aria-hidden="true"
-                                              />
-                                              <span className="min-w-0 flex-1">
-                                                <span className="block font-medium">
-                                                  {item.label}
-                                                </span>
-                                                <span className="block truncate text-[11px] text-[var(--text-secondary)]">
-                                                  {item.description}
-                                                </span>
-                                              </span>
-                                            </button>
-                                          </li>
-                                        );
-                                      })}
-                                    </ul>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          </>
-                        )}
-                      </div>
+                      <AddBlockMenuButton
+                        onOpenAiNotes={() =>
+                          setAiNotesModal({ open: true, afterBlockId: null })
+                        }
+                      />
                     </div>
                   )
                 ) : undefined
@@ -3584,6 +2788,18 @@ export function WorkspaceShell() {
               </>
             )}
           </article>
+        ) : pinGate ? (
+          <PinUnlockGate
+            rootTitle={pinGate.lockedRoot.title}
+            rootIcon={pinGate.lockedRoot.icon}
+            isFolder={pinGate.lockedRoot.isFolder}
+            onVerify={handleVerifyPinGate}
+            onGoHome={() => {
+              setPinGate(null);
+              syncUrlQuery(null);
+              navigateToHome();
+            }}
+          />
         ) : (
           <HomeDirectoryView
             role={isOffline ? "guest" : auth.role}
@@ -3607,205 +2823,104 @@ export function WorkspaceShell() {
         )}
       </main>
 
-      <ChunkErrorBoundary>
-      {sidePeekPage && (
-        <SidePeekDrawer
-          page={sidePeekPage}
-          allPages={contentPages}
-          childPages={sidePeekChildPages}
-          onOpenFull={(id) => navigateToPage(id)}
-          onPeekPage={setSidePeekPage}
-          onClose={() => setSidePeekPage(null)}
-        />
-      )}
-
-      {trashModalOpen && (
-        <TrashModal
-          open={trashModalOpen}
-          trashedPages={trashedPages}
-          onRestore={(page) => void handleRestoreFromTrash(page)}
-          onDeletePermanent={(page) => void handleDeletePermanent(page)}
-          onClose={() => setTrashModalOpen(false)}
-        />
-      )}
-
-      {storageUsageModalOpen && auth.role === "admin" && (
-        <StorageUsageModal
-          open={storageUsageModalOpen}
-          pages={pages}
-          isOffline={isOffline}
-          onHydratePage={ensurePageContentLoaded}
-          onSelectPage={(id) => navigateToPage(id)}
-          onClose={() => setStorageUsageModalOpen(false)}
-        />
-      )}
-
-      {loginModalOpen && (
-        <AdminLoginModal
-          open={loginModalOpen}
-          onClose={() => setLoginModalOpen(false)}
-          onAuthenticated={handleAuthenticated}
-        />
-      )}
-
-      {commandOpen && (
-        <CommandPalette
-          open={commandOpen}
-          pages={contentPages}
-          onSelectPage={(id) => navigateToPage(id)}
-          onClose={() => setCommandOpen(false)}
-        />
-      )}
-
-      {materialModal && (
-        <MaterialFormModal
-          open={Boolean(materialModal)}
-          mode={materialModal.mode}
-          kind={
-            materialModal.mode === "create"
-              ? materialModal.kind
-              : isFolderPage(materialModal.page)
-                ? "folder"
-                : "file"
-          }
-          initialTitle={
-            materialModal.mode === "edit" ? materialModal.page.title : ""
-          }
-          initialIcon={
-            materialModal.mode === "edit"
-              ? materialModal.page.icon
-              : materialModal.kind === "folder"
-                ? "lucide:Folder"
-                : "lucide:FileText"
-          }
-          sections={modalParentSections}
-          initialSectionId={
-            materialModal.mode === "edit"
-              ? getItemGroupSectionId(materialModal.page) ?? ""
-              : ""
-          }
-          onSubmit={(title, icon, sectionId) => {
-            if (materialModal.mode === "create") {
-              handleCreateMaterial(
-                materialModal.parentId,
-                materialModal.isPublished,
-                title,
-                icon,
-                materialModal.kind,
-                sectionId
-              );
-            } else {
-              const targetPage = materialModal.page;
-              const currentSectionId = getItemGroupSectionId(targetPage);
-              if (sectionId !== currentSectionId) {
-                void (async () => {
-                  const hydrated =
-                    targetPage.content_loaded === false
-                      ? (await ensurePageContentLoaded(targetPage.id)) ?? targetPage
-                      : targetPage;
-                  const nextBlocks = mergePageDocMeta(hydrated.blocks, {
-                    group_section_id: sectionId,
-                  });
-                  await persistAdminPatch(
-                    hydrated,
-                    { title, icon, blocks: nextBlocks },
-                    `"${title}" diperbarui.`
-                  );
-                })();
-              } else {
-                void persistAdminPatch(
-                  targetPage,
-                  { title, icon },
+      <WorkspaceModals
+        role={auth.role}
+        effectiveRole={effectiveRole}
+        isOffline={isOffline}
+        pages={pages}
+        contentPages={contentPages}
+        trashedPages={trashedPages}
+        activePage={activePage}
+        activePageIsFolder={activePageIsFolder}
+        sidePeekPage={sidePeekPage}
+        sidePeekChildPages={sidePeekChildPages}
+        trashModalOpen={trashModalOpen}
+        storageUsageModalOpen={storageUsageModalOpen}
+        loginModalOpen={loginModalOpen}
+        commandOpen={commandOpen}
+        materialModal={materialModal}
+        modalParentSections={modalParentSections}
+        sectionModal={sectionModal}
+        iconPickerPage={iconPickerPage}
+        aiNotesModal={aiNotesModal}
+        folderBatchModalOpen={folderBatchModalOpen}
+        versionHistoryOpen={versionHistoryOpen}
+        toolsModalOpen={toolsModalOpen}
+        transferProgress={transferProgress}
+        syncMessage={syncMessage}
+        onDismissSyncMessage={() => setSyncMessage(null)}
+        onNavigatePage={navigateToPage}
+        onSetSidePeekPage={setSidePeekPage}
+        onCloseTrash={() => setTrashModalOpen(false)}
+        onRestoreFromTrash={(page) => void handleRestoreFromTrash(page)}
+        onDeletePermanent={(page) => void handleDeletePermanent(page)}
+        onCloseStorageUsage={() => setStorageUsageModalOpen(false)}
+        onHydratePage={ensurePageContentLoaded}
+        onCloseLogin={() => setLoginModalOpen(false)}
+        onAuthenticated={(nextAuth) => void handleAuthenticated(nextAuth)}
+        onCloseCommand={() => setCommandOpen(false)}
+        onCloseMaterialModal={() => setMaterialModal(null)}
+        onSubmitMaterialModal={(title, icon, sectionId) => {
+          if (!materialModal) return;
+          if (materialModal.mode === "create") {
+            handleCreateMaterial(
+              materialModal.parentId,
+              materialModal.isPublished,
+              title,
+              icon,
+              materialModal.kind,
+              sectionId
+            );
+          } else {
+            const targetPage = materialModal.page;
+            const currentSectionId = getItemGroupSectionId(targetPage);
+            if (sectionId !== currentSectionId) {
+              void (async () => {
+                const hydrated =
+                  targetPage.content_loaded === false
+                    ? (await ensurePageContentLoaded(targetPage.id)) ?? targetPage
+                    : targetPage;
+                const nextBlocks = mergePageDocMeta(hydrated.blocks, {
+                  group_section_id: sectionId,
+                });
+                await persistAdminPatch(
+                  hydrated,
+                  { title, icon, blocks: nextBlocks },
                   `"${title}" diperbarui.`
                 );
-              }
-            }
-          }}
-          onClose={() => setMaterialModal(null)}
-        />
-      )}
-
-      {sectionModal && (
-        <FolderSectionModal
-          open={Boolean(sectionModal)}
-          mode={sectionModal.mode}
-          initialTitle={
-            sectionModal.mode === "edit" ? sectionModal.section.title : ""
-          }
-          onSubmit={(title) => {
-            if (sectionModal.mode === "create") {
-              void handleCreateFolderSection(title);
+              })();
             } else {
-              void handleRenameFolderSection(sectionModal.section, title);
+              void persistAdminPatch(
+                targetPage,
+                { title, icon },
+                `"${title}" diperbarui.`
+              );
             }
-          }}
-          onClose={() => setSectionModal(null)}
-        />
-      )}
-
-      {iconPickerPage && (
-        <IconPickerModal
-          open={Boolean(iconPickerPage)}
-          currentIcon={iconPickerPage.icon ?? null}
-          onSelect={(icon) => {
-            void persistAdminPatch(
-              iconPickerPage,
-              { icon },
-              `Ikon "${iconPickerPage.title}" diperbarui.`
-            );
-          }}
-          onClose={() => setIconPickerPage(null)}
-        />
-      )}
-
-      {aiNotesModal.open && (
-        <AiNotesModal
-          open={aiNotesModal.open}
-          onInsertBlocks={(blocks) => {
-            window.dispatchEvent(
-              new CustomEvent("shanz:insert-ai-blocks", {
-                detail: {
-                  blocks,
-                  afterBlockId: aiNotesModal.afterBlockId,
-                },
-              })
-            );
-          }}
-          onClose={() => setAiNotesModal({ open: false, afterBlockId: null })}
-        />
-      )}
-
-      {folderBatchModalOpen && activePage && activePageIsFolder && (
-        <AiFolderBatchModal
-          open={folderBatchModalOpen}
-          folderTitle={activePage.title}
-          existingSections={getFolderContentSections(activePage)}
-          existingChildren={pages.filter(
-            (p) => p.parent_id === activePage.id && !p.deleted_at
-          )}
-          onApplyBatch={handleApplyFolderBatch}
-          onClose={() => setFolderBatchModalOpen(false)}
-        />
-      )}
-
-      {toolsModalOpen && (
-        <NetworkToolsModal
-          open={toolsModalOpen}
-          canInsertToPage={
-            effectiveRole === "admin" && Boolean(activePage && !activePageIsFolder)
           }
-          activePageTitle={activePage?.title}
-          onInsertBlock={(block) => {
-            window.dispatchEvent(
-              new CustomEvent("shanz:insert-custom-block", {
-                detail: { block },
-              })
-            );
-          }}
-          onClose={() => setToolsModalOpen(false)}
-        />
-      )}
-      </ChunkErrorBoundary>
+        }}
+        onCloseSectionModal={() => setSectionModal(null)}
+        onSubmitSectionModal={(title) => {
+          if (!sectionModal) return;
+          if (sectionModal.mode === "create") {
+            void handleCreateFolderSection(title);
+          } else {
+            void handleRenameFolderSection(sectionModal.section, title);
+          }
+        }}
+        onCloseIconPicker={() => setIconPickerPage(null)}
+        onSelectIcon={(page, icon) => {
+          void persistAdminPatch(page, { icon }, `Ikon "${page.title}" diperbarui.`);
+        }}
+        onCloseAiNotes={() => setAiNotesModal({ open: false, afterBlockId: null })}
+        onBeforeInsertAiNotes={() =>
+          handleSavePreAiSnapshot("ai-notes", "Sebelum Tempel Catatan AI")
+        }
+        onCloseFolderBatch={() => setFolderBatchModalOpen(false)}
+        onApplyFolderBatch={handleApplyFolderBatch}
+        onCloseVersionHistory={() => setVersionHistoryOpen(false)}
+        onRestoreVersion={handleRestoreVersion}
+        onCloseTools={() => setToolsModalOpen(false)}
+      />
 
       {showScrollTop && (
         <button
@@ -3828,56 +2943,6 @@ export function WorkspaceShell() {
         aria-label="Impor file JSON CLOUDNOTE"
         className="hidden"
         onChange={(e) => void handleContextJsonFileSelected(e)}
-      />
-
-      {transferProgress && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="print-hidden fixed left-1/2 top-4 z-50 w-[min(92vw,360px)] -translate-x-1/2 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-4 py-3 shadow-xl backdrop-blur-md"
-        >
-          <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)]">
-            <span className="inline-flex items-center gap-2">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
-              <span>
-                {transferProgress.mode === "export"
-                  ? "Mengunduh Semua Database"
-                  : "Memulihkan Database"}
-              </span>
-            </span>
-            <span className="font-code text-[11px] text-[var(--accent)]">
-              {transferProgress.current}/{transferProgress.total} (
-              {Math.min(
-                100,
-                Math.round(
-                  (transferProgress.current / Math.max(1, transferProgress.total)) * 100
-                )
-              )}
-              %)
-            </span>
-          </div>
-          <p className="mt-1 truncate text-[11px] text-[var(--text-secondary)]">
-            {transferProgress.label}
-          </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
-            <div
-              className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150 ease-out"
-              style={{
-                width: `${Math.min(
-                  100,
-                  Math.round(
-                    (transferProgress.current / Math.max(1, transferProgress.total)) * 100
-                  )
-                )}%`,
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      <TopPillToast
-        message={syncMessage}
-        onDismiss={() => setSyncMessage(null)}
       />
     </div>
   );

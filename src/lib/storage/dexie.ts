@@ -2,13 +2,18 @@ import Dexie, { type EntityTable } from "dexie";
 import type {
   DevicePreference,
   PageMark,
+  PageVersionReason,
+  PageVersionSnapshot,
   WorkspacePage,
 } from "@/types/workspace";
+
+const MAX_VERSIONS_PER_PAGE = 10;
 
 class ShanzLocalDB extends Dexie {
   pages!: EntityTable<WorkspacePage, "id">;
   device_preferences!: EntityTable<DevicePreference, "key">;
   page_marks!: EntityTable<PageMark, "page_id">;
+  page_versions!: EntityTable<PageVersionSnapshot, "id">;
 
   constructor() {
     super("shanz_workspace_local");
@@ -26,6 +31,13 @@ class ShanzLocalDB extends Dexie {
         "id, parent_id, slug, position, is_published, deleted_at, updated_at, [parent_id+position], [is_published+deleted_at]",
       device_preferences: "key, updated_at",
       page_marks: "page_id, is_pinned, read_status, updated_at",
+    });
+    this.version(4).stores({
+      pages:
+        "id, parent_id, slug, position, is_published, deleted_at, updated_at, [parent_id+position], [is_published+deleted_at]",
+      device_preferences: "key, updated_at",
+      page_marks: "page_id, is_pinned, read_status, updated_at",
+      page_versions: "id, page_id, created_at, [page_id+created_at]",
     });
   }
 }
@@ -175,15 +187,24 @@ export async function replaceCachedPages(pages: WorkspacePage[]): Promise<void> 
   }
 }
 
+function parseTimestampMs(iso: string | null | undefined): number {
+  if (!iso || typeof iso !== "string") return 0;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 /**
  * Merges lightweight remote metadata summaries into IndexedDB while preserving
- * already-hydrated blocks/content_md whenever a page's updated_at is unchanged.
+ * already-hydrated blocks/content_md whenever Supabase's updated_at matches local cache.
+ * Records in `pendingDirtyIds` keep local offline edits until pushed to Supabase.
  */
 export async function mergeRemotePageSummaries(
-  summaries: WorkspacePage[]
+  summaries: WorkspacePage[],
+  options?: { pendingDirtyIds?: ReadonlySet<string> }
 ): Promise<WorkspacePage[]> {
   const db = getDb();
   if (!db) return summaries;
+  const dirtyIds = options?.pendingDirtyIds;
 
   try {
     let merged: WorkspacePage[] = summaries;
@@ -193,11 +214,16 @@ export async function mergeRemotePageSummaries(
 
       merged = summaries.map((summary) => {
         const cached = existingById.get(summary.id);
-        if (
-          cached &&
-          cached.content_loaded !== false &&
-          cached.updated_at === summary.updated_at
-        ) {
+        if (!cached) return summary;
+
+        const remoteMs = parseTimestampMs(summary.updated_at);
+        const cachedMs = parseTimestampMs(cached.updated_at);
+
+        if (dirtyIds?.has(summary.id) && cachedMs >= remoteMs) {
+          return cached;
+        }
+
+        if (cached.content_loaded !== false && cachedMs === remoteMs && remoteMs > 0) {
           return {
             ...summary,
             content_md: cached.content_md,
@@ -210,7 +236,7 @@ export async function mergeRemotePageSummaries(
 
       const validIds = new Set(merged.map((item) => item.id));
       const staleIds = existingRows
-        .filter((row) => !validIds.has(row.id))
+        .filter((row) => !validIds.has(row.id) && !dirtyIds?.has(row.id))
         .map((row) => row.id);
 
       if (staleIds.length > 0) {
@@ -226,22 +252,62 @@ export async function mergeRemotePageSummaries(
   }
 }
 
-export async function upsertCachedPage(page: WorkspacePage): Promise<void> {
+function shouldKeepExistingRow(
+  existing: WorkspacePage | undefined,
+  incoming: WorkspacePage,
+  force: boolean
+): boolean {
+  if (!existing || force) return false;
+  const existingMs = parseTimestampMs(existing.updated_at);
+  const incomingMs = parseTimestampMs(incoming.updated_at);
+  return existingMs > incomingMs;
+}
+
+export async function upsertCachedPage(
+  page: WorkspacePage,
+  options?: { force?: boolean }
+): Promise<void> {
   const db = getDb();
   if (!db) return;
+  const force = Boolean(options?.force);
   try {
-    await db.pages.put(page);
+    await db.transaction("rw", db.pages, async () => {
+      const existing = await db.pages.get(page.id);
+      if (shouldKeepExistingRow(existing, page, force)) return;
+      await db.pages.put(page);
+    });
   } catch {
     // Ignore IndexedDB quota or private-browsing failures.
   }
 }
 
-export async function upsertCachedPages(pages: WorkspacePage[]): Promise<void> {
+export async function upsertCachedPages(
+  pages: WorkspacePage[],
+  options?: { force?: boolean }
+): Promise<void> {
   if (pages.length === 0) return;
   const db = getDb();
   if (!db) return;
+  const force = Boolean(options?.force);
   try {
-    await db.pages.bulkPut(pages);
+    await db.transaction("rw", db.pages, async () => {
+      if (force) {
+        await db.pages.bulkPut(pages);
+        return;
+      }
+      const existingRows = await db.pages.bulkGet(pages.map((p) => p.id));
+      const toWrite: WorkspacePage[] = [];
+      for (let i = 0; i < pages.length; i += 1) {
+        const incoming = pages[i]!;
+        const existing = existingRows[i];
+        if (!shouldKeepExistingRow(existing, incoming, false)) {
+          toWrite.push(incoming);
+        }
+      }
+      if (toWrite.length > 0) {
+        await db.pages.bulkPut(toWrite);
+      }
+    });
   } catch {
     // Ignore IndexedDB quota or private-browsing failures.
   }
@@ -377,5 +443,74 @@ export async function resetAllDeviceMarks(): Promise<void> {
     });
   } catch {
     // Ignore IndexedDB errors.
+  }
+}
+
+export async function savePageVersionSnapshot(
+  page: WorkspacePage,
+  reason: PageVersionReason,
+  summary?: string
+): Promise<PageVersionSnapshot | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const snapshot: PageVersionSnapshot = {
+    id: crypto.randomUUID(),
+    page_id: page.id,
+    title: page.title,
+    content_md: typeof page.content_md === "string" ? page.content_md : "",
+    blocks: structuredClone(page.blocks),
+    reason,
+    ...(summary ? { summary } : {}),
+    created_at: new Date().toISOString(),
+  };
+
+  try {
+    await db.transaction("rw", db.page_versions, async () => {
+      await db.page_versions.put(snapshot);
+      const existing = await db.page_versions
+        .where("[page_id+created_at]")
+        .between([page.id, Dexie.minKey], [page.id, Dexie.maxKey])
+        .toArray();
+      if (existing.length > MAX_VERSIONS_PER_PAGE) {
+        const overflow = existing
+          .sort((a, b) => a.created_at.localeCompare(b.created_at))
+          .slice(0, existing.length - MAX_VERSIONS_PER_PAGE);
+        if (overflow.length > 0) {
+          await db.page_versions.bulkDelete(overflow.map((v) => v.id));
+        }
+      }
+    });
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
+
+export async function getPageVersionSnapshots(
+  pageId: string
+): Promise<PageVersionSnapshot[]> {
+  const db = getDb();
+  if (!db) return [];
+  try {
+    const rows = await db.page_versions
+      .where("[page_id+created_at]")
+      .between([pageId, Dexie.minKey], [pageId, Dexie.maxKey])
+      .toArray();
+    return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch {
+    return [];
+  }
+}
+
+export async function deletePageVersionSnapshot(
+  snapshotId: string
+): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  try {
+    await db.page_versions.delete(snapshotId);
+  } catch {
+    // Ignore IndexedDB delete failures.
   }
 }

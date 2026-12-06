@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { sanitizeTiptapDocument } from "@/lib/sanitize";
-import type { PageMeta, WorkspacePage } from "@/types/workspace";
+import type { PageMeta, PageVisibilityMode, WorkspacePage } from "@/types/workspace";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
@@ -158,14 +158,19 @@ export function isSupabaseConfigured(): boolean {
   return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 }
 
+/**
+ * Anonymous read-only client for public Guest queries.
+ * Admin mutations and private draft reads always run server-side via `/api/pages`
+ * using the HTTP-only signed session cookie so zero admin JWTs ever sit in localStorage.
+ */
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
 
   if (!supabaseInstance) {
     supabaseInstance = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
-        persistSession: true,
-        autoRefreshToken: true,
+        persistSession: false,
+        autoRefreshToken: false,
         detectSessionInUrl: false,
       },
     });
@@ -173,16 +178,73 @@ export function getSupabaseClient(): SupabaseClient | null {
   return supabaseInstance;
 }
 
-async function requireAuthenticatedClient(): Promise<SupabaseClient> {
-  const client = getSupabaseClient();
-  if (!client) {
-    throw new Error("Koneksi Supabase belum dikonfigurasi.");
+function notifyAuthExpired(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("cloudnote:auth-expired"));
   }
-  const { data, error } = await client.auth.getSession();
-  if (error || !data.session?.access_token) {
-    throw new Error("Sesi Admin tidak aktif atau sudah kedaluwarsa. Silakan masuk kembali.");
-  }
-  return client;
+}
+
+async function callAdminPagesApi<T>(
+  method: "GET" | "POST",
+  urlOrBody: string | Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<T> {
+  return withNetworkRetry(async () => {
+    const req = createTimeoutController(signal);
+    try {
+      const response =
+        method === "GET"
+          ? await fetch(urlOrBody as string, {
+              method: "GET",
+              credentials: "same-origin",
+              cache: "no-store",
+              signal: req.signal,
+            })
+          : await fetch("/api/pages", {
+              method: "POST",
+              credentials: "same-origin",
+              cache: "no-store",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(urlOrBody),
+              signal: req.signal,
+            });
+
+      const payload = (await response.json().catch(() => ({}))) as T & {
+        error?: string;
+      };
+
+      if (response.status === 401) {
+        notifyAuthExpired();
+        throw new Error(
+          payload.error ||
+            "Sesi Admin tidak aktif atau sudah kedaluwarsa. Silakan masuk kembali."
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          payload.error || `Permintaan server gagal (HTTP ${response.status}).`
+        );
+      }
+
+      return payload;
+    } catch (error) {
+      if (req.timedOut()) {
+        throw new Error("Koneksi ke server terlalu lambat (timeout).");
+      }
+      if (
+        signal?.aborted ||
+        (error instanceof Error && error.name === "AbortError")
+      ) {
+        const abortErr = new Error("Request dibatalkan.");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      throw error;
+    } finally {
+      req.cleanup();
+    }
+  }, signal);
 }
 
 export function buildSlug(title: string): string {
@@ -197,22 +259,31 @@ export function buildSlug(title: string): string {
 export async function fetchRemotePages(
   includeDrafts: boolean
 ): Promise<WorkspacePage[]> {
+  if (!isSupabaseConfigured()) {
+    throw new Error("Koneksi Supabase belum dikonfigurasi pada environment.");
+  }
+
+  if (includeDrafts) {
+    const data = await callAdminPagesApi<{ pages: WorkspacePage[] }>(
+      "GET",
+      "/api/pages?mode=all"
+    );
+    return data.pages ?? [];
+  }
+
   const client = getSupabaseClient();
   if (!client) {
     throw new Error("Koneksi Supabase belum dikonfigurasi pada environment.");
   }
 
   return withNetworkRetry(async () => {
-    let query = client
+    const query = client
       .from("pages")
       .select(PAGE_COLUMNS)
+      .eq("is_published", true)
+      .is("deleted_at", null)
       .order("position", { ascending: true })
       .order("created_at", { ascending: true });
-
-    // Strict public-only query filter for non-admin visitors (enforced alongside PostgreSQL RLS).
-    if (!includeDrafts) {
-      query = query.eq("is_published", true).is("deleted_at", null);
-    }
 
     const req = createTimeoutController();
     try {
@@ -240,6 +311,18 @@ export async function fetchRemotePages(
 export async function fetchRemotePageSummaries(
   includeDrafts: boolean
 ): Promise<WorkspacePage[]> {
+  if (!isSupabaseConfigured()) {
+    throw new Error("Koneksi Supabase belum dikonfigurasi pada environment.");
+  }
+
+  if (includeDrafts) {
+    const data = await callAdminPagesApi<{ pages: WorkspacePage[] }>(
+      "GET",
+      "/api/pages?mode=summaries"
+    );
+    return data.pages ?? [];
+  }
+
   const client = getSupabaseClient();
   if (!client) {
     throw new Error("Koneksi Supabase belum dikonfigurasi pada environment.");
@@ -247,15 +330,13 @@ export async function fetchRemotePageSummaries(
 
   try {
     return await withNetworkRetry(async () => {
-      let query = client
+      const query = client
         .from("pages")
         .select(PAGE_SUMMARY_COLUMNS)
+        .eq("is_published", true)
+        .is("deleted_at", null)
         .order("position", { ascending: true })
         .order("created_at", { ascending: true });
-
-      if (!includeDrafts) {
-        query = query.eq("is_published", true).is("deleted_at", null);
-      }
 
       const req = createTimeoutController();
       try {
@@ -278,7 +359,6 @@ export async function fetchRemotePageSummaries(
       error instanceof Error &&
       error.message.startsWith("SUMMARY_QUERY_ERROR:")
     ) {
-      // Defensive fallback if PostgREST JSON path alias is unsupported on an older instance.
       return fetchRemotePages(includeDrafts);
     }
     throw error;
@@ -287,8 +367,18 @@ export async function fetchRemotePageSummaries(
 
 export async function fetchRemotePageContent(
   id: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  includeDrafts = false
 ): Promise<Pick<WorkspacePage, "id" | "content_md" | "blocks" | "updated_at"> | null> {
+  if (!isSupabaseConfigured()) return null;
+
+  if (includeDrafts) {
+    const data = await callAdminPagesApi<{
+      page: Pick<WorkspacePage, "id" | "content_md" | "blocks" | "updated_at"> | null;
+    }>("GET", `/api/pages?mode=content&id=${encodeURIComponent(id)}`, signal);
+    return data.page ?? null;
+  }
+
   const client = getSupabaseClient();
   if (!client) return null;
 
@@ -299,6 +389,8 @@ export async function fetchRemotePageContent(
         .from("pages")
         .select(PAGE_CONTENT_COLUMNS)
         .eq("id", id)
+        .eq("is_published", true)
+        .is("deleted_at", null)
         .abortSignal(req.signal)
         .maybeSingle();
 
@@ -326,10 +418,18 @@ export async function fetchRemotePageContent(
   }, signal);
 }
 
+export async function fetchRemoteStorageUsage(): Promise<{
+  bytes: number;
+  bucketsCount: number;
+  filesCount: number;
+  restricted: boolean;
+}> {
+  return callAdminPagesApi("GET", "/api/pages?mode=storage-stats");
+}
+
 export async function createRemotePage(
   page: Omit<WorkspacePage, "created_at" | "updated_at">
 ): Promise<WorkspacePage> {
-  const client = await requireAuthenticatedClient();
   const { content_loaded: _ignored, ...dbFields } = page;
   void _ignored;
   const safePage = {
@@ -339,62 +439,30 @@ export async function createRemotePage(
       : sanitizeTiptapDocument(page.blocks),
   };
 
-  const { data, error } = await client
-    .from("pages")
-    .insert(safePage)
-    .select(PAGE_COLUMNS)
-    .single();
-
-  if (error || !data) {
-    throw new Error(`Gagal membuat halaman: ${error?.message ?? "Unknown"}`);
-  }
-
-  return { ...(data as WorkspacePage), content_loaded: true };
+  const result = await callAdminPagesApi<{ page: WorkspacePage }>("POST", {
+    action: "create",
+    page: safePage,
+  });
+  return result.page;
 }
 
 export async function upsertRemotePage(
   page: Omit<WorkspacePage, "created_at" | "updated_at">
 ): Promise<WorkspacePage> {
-  const client = await requireAuthenticatedClient();
   const { content_loaded: _ignored, ...dbFields } = page as WorkspacePage;
   void _ignored;
-  const safeBlocks = Array.isArray(page.blocks)
-    ? page.blocks
-    : sanitizeTiptapDocument(page.blocks);
+  const safePage = {
+    ...dbFields,
+    blocks: Array.isArray(page.blocks)
+      ? page.blocks
+      : sanitizeTiptapDocument(page.blocks),
+  };
 
-  const attemptUpsert = async (slugValue: string) =>
-    withNetworkRetry(async () => {
-      const req = createTimeoutController();
-      try {
-        return await client
-          .from("pages")
-          .upsert({ ...dbFields, slug: slugValue, blocks: safeBlocks }, { onConflict: "id" })
-          .select(PAGE_COLUMNS)
-          .abortSignal(req.signal)
-          .single();
-      } finally {
-        req.cleanup();
-      }
-    });
-
-  let { data, error } = await attemptUpsert(dbFields.slug);
-
-  // If another page ID already owns this slug, retry once with a collision-safe suffix.
-  if (
-    error &&
-    (error.code === "23505" ||
-      error.message.toLowerCase().includes("duplicate") ||
-      error.message.toLowerCase().includes("slug"))
-  ) {
-    const fallbackSlug = `${dbFields.slug.slice(0, 48)}-${dbFields.id.slice(0, 6).toLowerCase()}`;
-    ({ data, error } = await attemptUpsert(fallbackSlug));
-  }
-
-  if (error || !data) {
-    throw new Error(`Gagal memulihkan halaman "${dbFields.title}": ${error?.message ?? "Unknown"}`);
-  }
-
-  return { ...(data as WorkspacePage), content_loaded: true };
+  const result = await callAdminPagesApi<{ page: WorkspacePage }>("POST", {
+    action: "upsert",
+    page: safePage,
+  });
+  return result.page;
 }
 
 export async function updateRemotePage(
@@ -415,40 +483,21 @@ export async function updateRemotePage(
   >,
   signal?: AbortSignal
 ): Promise<WorkspacePage> {
-  const client = await requireAuthenticatedClient();
   const safePatch =
     patch.blocks !== undefined && !Array.isArray(patch.blocks)
       ? { ...patch, blocks: sanitizeTiptapDocument(patch.blocks) }
       : patch;
 
-  return withNetworkRetry(async () => {
-    const req = createTimeoutController(signal);
-    try {
-      const { data, error } = await client
-        .from("pages")
-        .update(safePatch)
-        .eq("id", id)
-        .select(PAGE_COLUMNS)
-        .abortSignal(req.signal)
-        .single();
-
-      if (error || !data) {
-        if (req.timedOut()) {
-          throw new Error("Waktu penyimpanan ke database habis (timeout).");
-        }
-        if (signal?.aborted || error?.message?.toLowerCase().includes("abort")) {
-          const abortErr = new Error("Request dibatalkan.");
-          abortErr.name = "AbortError";
-          throw abortErr;
-        }
-        throw new Error(`Gagal memperbarui halaman: ${error?.message ?? "Unknown"}`);
-      }
-
-      return { ...(data as WorkspacePage), content_loaded: true };
-    } finally {
-      req.cleanup();
-    }
-  }, signal);
+  const result = await callAdminPagesApi<{ page: WorkspacePage }>(
+    "POST",
+    {
+      action: "update",
+      id,
+      patch: safePatch,
+    },
+    signal
+  );
+  return result.page;
 }
 
 export async function updateRemotePagesPublishState(
@@ -456,59 +505,117 @@ export async function updateRemotePagesPublishState(
   isPublished: boolean
 ): Promise<Array<Pick<WorkspacePage, "id" | "is_published" | "updated_at">>> {
   if (ids.length === 0) return [];
-  const client = await requireAuthenticatedClient();
-  const results: Array<Pick<WorkspacePage, "id" | "is_published" | "updated_at">> = [];
-  const CHUNK_SIZE = 100;
+  const result = await callAdminPagesApi<{
+    rows: Array<Pick<WorkspacePage, "id" | "is_published" | "updated_at">>;
+  }>("POST", {
+    action: "publish_batch",
+    ids,
+    isPublished,
+  });
+  return result.rows ?? [];
+}
 
-  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
-    const chunk = ids.slice(i, i + CHUNK_SIZE);
-    const updatedRows = await withNetworkRetry(async () => {
-      const req = createTimeoutController();
-      try {
-        const { data, error } = await client
-          .from("pages")
-          .update({ is_published: isPublished })
-          .in("id", chunk)
-          .select("id, is_published, updated_at")
-          .abortSignal(req.signal);
+export async function setRemotePagesVisibility(
+  ids: string[],
+  visibility: PageVisibilityMode,
+  options?: { pin?: string; keepExistingPin?: boolean }
+): Promise<
+  Array<Pick<WorkspacePage, "id" | "is_published" | "blocks" | "updated_at">>
+> {
+  if (ids.length === 0) return [];
+  const result = await callAdminPagesApi<{
+    rows: Array<
+      Pick<WorkspacePage, "id" | "is_published" | "blocks" | "updated_at">
+    >;
+  }>("POST", {
+    action: "set_visibility",
+    ids,
+    visibility,
+    ...(options?.pin ? { pin: options.pin } : {}),
+    ...(options?.keepExistingPin ? { keepExistingPin: true } : {}),
+  });
+  return result.rows ?? [];
+}
 
-        if (error) {
-          if (req.timedOut()) {
-            throw new Error("Waktu pembaruan status visibilitas habis (timeout).");
-          }
-          throw new Error(`Gagal memperbarui visibilitas folder: ${error.message}`);
-        }
-        return (data ?? []) as Array<
-          Pick<WorkspacePage, "id" | "is_published" | "updated_at">
-        >;
-      } finally {
-        req.cleanup();
-      }
-    });
-    results.push(...updatedRows);
+export interface PinLookupResult {
+  exists: boolean;
+  unlocked: boolean;
+  targetPageId?: string;
+  lockedRoot?: {
+    id: string;
+    slug: string;
+    title: string;
+    icon: string | null;
+    isFolder: boolean;
+  };
+  pages?: WorkspacePage[];
+  error?: string;
+}
+
+export async function checkRemotePinPageAccess(params: {
+  slug?: string;
+  id?: string;
+}): Promise<PinLookupResult> {
+  const query = new URLSearchParams();
+  if (params.slug) query.set("slug", params.slug);
+  if (params.id) query.set("id", params.id);
+  const response = await fetch(`/api/pages/pin?${query.toString()}`, {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  const payload = (await response.json().catch(() => ({}))) as PinLookupResult;
+  return {
+    exists: Boolean(payload.exists),
+    unlocked: Boolean(payload.unlocked),
+    targetPageId: payload.targetPageId,
+    lockedRoot: payload.lockedRoot,
+    pages: payload.pages,
+    error: payload.error,
+  };
+}
+
+export async function verifyRemotePinUnlock(params: {
+  slug?: string;
+  pageId?: string;
+  pin: string;
+}): Promise<{ unlocked: boolean; targetPageId?: string; pages: WorkspacePage[] }> {
+  const response = await fetch("/api/pages/pin", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  const payload = (await response.json().catch(() => ({}))) as {
+    unlocked?: boolean;
+    targetPageId?: string;
+    pages?: WorkspacePage[];
+    error?: string;
+  };
+  if (!response.ok || !payload.unlocked) {
+    throw new Error(payload.error || "Gagal memverifikasi PIN halaman.");
   }
+  return {
+    unlocked: true,
+    targetPageId: payload.targetPageId,
+    pages: payload.pages ?? [],
+  };
+}
 
-  return results;
+export async function clearRemotePinUnlockSession(): Promise<void> {
+  await fetch("/api/pages/pin", {
+    method: "DELETE",
+    credentials: "same-origin",
+    cache: "no-store",
+  }).catch(() => {
+    // Ignore network errors while clearing local PIN session.
+  });
 }
 
 export async function deleteRemotePagePermanently(id: string): Promise<void> {
-  const client = await requireAuthenticatedClient();
-  await withNetworkRetry(async () => {
-    const req = createTimeoutController();
-    try {
-      const { error } = await client
-        .from("pages")
-        .delete()
-        .eq("id", id)
-        .abortSignal(req.signal);
-      if (error) {
-        if (req.timedOut()) {
-          throw new Error("Waktu penghapusan halaman habis (timeout).");
-        }
-        throw new Error(`Gagal menghapus halaman permanen: ${error.message}`);
-      }
-    } finally {
-      req.cleanup();
-    }
+  await callAdminPagesApi<{ ok: boolean }>("POST", {
+    action: "delete",
+    id,
   });
 }

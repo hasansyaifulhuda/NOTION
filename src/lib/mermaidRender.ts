@@ -68,6 +68,8 @@ export async function renderMermaidSvg(
         },
   });
 
-  const { svg } = await mermaid.render(renderId, source);
+  // Strip directive blocks attempting to override securityLevel or inject themeCSS.
+  const safeSource = source.replace(/%%\{[\s\S]*?\}%%/g, "");
+  const { svg } = await mermaid.render(renderId, safeSource);
   return sanitizeSvgMarkup(svg);
 }

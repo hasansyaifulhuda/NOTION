@@ -1,10 +1,11 @@
-const CACHE_NAME = "cloudnote-cache-v3";
+const CACHE_NAME = "cloudnote-cache-v4";
 const PRECACHE_URLS = [
   "/manifest.json",
   "/icon.svg",
   "/icon-192.png",
   "/icon-512.png",
 ];
+const STATIC_ASSET_PREFIXES = ["/showcase/"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -35,17 +36,29 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  // Never intercept cross-origin API calls (e.g. Supabase, Google Drive) so dynamic data is always live.
+  // Never intercept cross-origin API calls (Supabase, Google Drive).
   if (url.origin !== self.location.origin) {
     return;
   }
 
+  // Never intercept Next.js hashed chunks/data, API routes, HTML documents, or sw.js
+  // so new Vercel deployments never hit stale chunk mismatches or cached auth state.
   const acceptHeader = request.headers.get("accept") || "";
   const isHtmlDocument =
     request.mode === "navigate" || acceptHeader.includes("text/html");
+  if (
+    isHtmlDocument ||
+    url.pathname === "/sw.js" ||
+    url.pathname.startsWith("/_next/") ||
+    url.pathname.startsWith("/api/")
+  ) {
+    return;
+  }
 
-  // Never cache or fallback-serve HTML documents or sw.js so deploys never serve stale chunk hashes.
-  if (isHtmlDocument || url.pathname === "/sw.js") {
+  const isStaticPwaAsset =
+    PRECACHE_URLS.includes(url.pathname) ||
+    STATIC_ASSET_PREFIXES.some((prefix) => url.pathname.startsWith(prefix));
+  if (!isStaticPwaAsset) {
     return;
   }
 
@@ -54,7 +67,10 @@ self.addEventListener("fetch", (event) => {
       .then((response) => {
         if (response && response.status === 200 && response.type === "basic") {
           const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.put(request, clone))
+            .catch(() => {});
         }
         return response;
       })

@@ -8,6 +8,7 @@ import {
   Download,
   Eraser,
   FileDown,
+  History,
   LayoutTemplate,
   Link2,
   Lock,
@@ -17,6 +18,7 @@ import {
   Pin,
   Printer,
   RotateCcw,
+  Terminal,
   Trash2,
   Unlock,
   Upload,
@@ -43,10 +45,12 @@ interface PageDisplayMenuProps {
   onToggleLock?: () => void;
   onCycleReadStatus?: () => void;
   onCopyLink?: () => void;
+  onExportMikrotikRsc?: () => void;
   onExportMarkdown?: () => void;
   onExportContextJson?: () => void;
   onImportContextJson?: () => void;
   onPrintPage?: () => void;
+  onOpenVersionHistory?: () => void;
   onEditTitleAndIcon?: () => void;
   onInsertAllBlocksShowcase?: () => void;
   onClearAllBlocks?: () => void;
@@ -89,10 +93,12 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
   onToggleLock,
   onCycleReadStatus,
   onCopyLink,
+  onExportMikrotikRsc,
   onExportMarkdown,
   onExportContextJson,
   onImportContextJson,
   onPrintPage,
+  onOpenVersionHistory,
   onEditTitleAndIcon,
   onInsertAllBlocksShowcase,
   onClearAllBlocks,
@@ -323,6 +329,18 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                   </button>
                 )}
 
+                {onExportMikrotikRsc && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onExportMikrotikRsc)}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+                  >
+                    <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Export MikroTik Script (.rsc)</span>
+                  </button>
+                )}
+
                 {onExportMarkdown && (
                   <button
                     type="button"
@@ -344,6 +362,18 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
                   >
                     <Printer className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     <span>Cetak / Simpan PDF</span>
+                  </button>
+                )}
+
+                {role === "admin" && onOpenVersionHistory && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAndClose(onOpenVersionHistory)}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+                  >
+                    <History className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Riwayat Versi Lokal</span>
                   </button>
                 )}
 

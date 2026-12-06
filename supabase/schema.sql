@@ -1,4 +1,4 @@
--- Shanz Workspace (shanz.my.id) - Supabase PostgreSQL Schema & Strict Admin RLS
+-- CLOUDNOTE (shanz.my.id) - Supabase PostgreSQL Schema & Strict Admin RLS
 -- Run once in Supabase SQL Editor. Disable public Sign Ups in Authentication > Providers > Email.
 
 create extension if not exists pgcrypto;
@@ -10,7 +10,10 @@ create table if not exists public.admin_profiles (
 );
 
 alter table public.admin_profiles enable row level security;
+revoke all on public.admin_profiles from anon, authenticated;
+grant select on public.admin_profiles to authenticated;
 
+drop policy if exists "Admin dapat membaca profil admin sendiri" on public.admin_profiles;
 create policy "Admin dapat membaca profil admin sendiri"
   on public.admin_profiles
   for select
@@ -47,6 +50,9 @@ create table if not exists public.pages (
   blocks jsonb not null default '[]'::jsonb,
   position integer not null default 0,
   is_published boolean not null default false,
+  visibility text not null default 'private' check (visibility in ('public', 'private', 'pin')),
+  pin_hash text,
+  pin_unlock_secret text,
   deleted_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -67,6 +73,7 @@ create index if not exists idx_pages_deleted_at
 create or replace function public.touch_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = now();
@@ -82,19 +89,27 @@ create trigger trg_pages_updated_at
 
 alter table public.pages enable row level security;
 
--- Guest (anon) and non-admin readers can only read published, non-deleted pages.
+-- Enforce least-privilege table grants alongside RLS.
+revoke all on public.pages from anon, authenticated;
+grant select (id, parent_id, slug, title, icon, cover_url, content_md, blocks, position, is_published, visibility, deleted_at, created_at, updated_at) on public.pages to anon;
+grant select, insert, update, delete on public.pages to authenticated;
+
+-- Guest (anon) and non-admin readers can only read public, non-deleted pages. PIN-protected rows are served via server API after PIN verification.
+drop policy if exists "Publik hanya dapat membaca halaman yang diterbitkan" on public.pages;
 create policy "Publik hanya dapat membaca halaman yang diterbitkan"
   on public.pages
   for select
   to anon, authenticated
-  using ((is_published = true and deleted_at is null) or public.is_admin());
+  using ((is_published = true and visibility = 'public' and deleted_at is null) or public.is_admin());
 
+drop policy if exists "Hanya Admin yang dapat membuat halaman" on public.pages;
 create policy "Hanya Admin yang dapat membuat halaman"
   on public.pages
   for insert
   to authenticated
   with check (public.is_admin());
 
+drop policy if exists "Hanya Admin yang dapat mengubah halaman" on public.pages;
 create policy "Hanya Admin yang dapat mengubah halaman"
   on public.pages
   for update
@@ -102,6 +117,7 @@ create policy "Hanya Admin yang dapat mengubah halaman"
   using (public.is_admin())
   with check (public.is_admin());
 
+drop policy if exists "Hanya Admin yang dapat menghapus halaman" on public.pages;
 create policy "Hanya Admin yang dapat menghapus halaman"
   on public.pages
   for delete
@@ -116,11 +132,330 @@ create table if not exists public._system_ping (
 );
 
 alter table public._system_ping enable row level security;
+revoke all on public._system_ping from anon, authenticated;
 
 -- No anon/authenticated policies on _system_ping; only service_role bypasses RLS.
 insert into public._system_ping (id, source)
 values (1, 'initial-setup')
 on conflict (id) do nothing;
+
+-- Server/RPC helpers for PIN-protected pages (works with or without SUPABASE_SERVICE_ROLE_KEY).
+create or replace function public.admin_set_page_visibility(
+  target_ids uuid[],
+  next_visibility text,
+  raw_pin text default null,
+  keep_existing_pin boolean default false
+)
+returns table (
+  id uuid,
+  is_published boolean,
+  blocks jsonb,
+  updated_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_pin_hash text := null;
+  v_secret text := null;
+  v_clean_pin text := nullif(btrim(coalesce(raw_pin, '')), '');
+  v_is_published boolean := (next_visibility = 'public');
+  v_has_pin boolean := (next_visibility = 'pin');
+begin
+  if not public.is_admin() then
+    raise exception 'Unauthorized';
+  end if;
+  if next_visibility not in ('public', 'private', 'pin') then
+    raise exception 'Invalid visibility mode';
+  end if;
+  if array_length(target_ids, 1) is null then
+    return;
+  end if;
+
+  if v_has_pin then
+    if v_clean_pin is not null then
+      if v_clean_pin !~ '^\d{4,12}$' then
+        raise exception 'PIN must be 4-12 digits';
+      end if;
+      v_pin_hash := crypt(v_clean_pin, gen_salt('bf', 10));
+      v_secret := encode(gen_random_bytes(16), 'hex');
+    elsif keep_existing_pin then
+      select p.pin_hash, coalesce(p.pin_unlock_secret, encode(gen_random_bytes(16), 'hex'))
+      into v_pin_hash, v_secret
+      from public.pages p
+      where p.id = target_ids[1];
+      if v_pin_hash is null then
+        raise exception 'PIN must be provided';
+      end if;
+    else
+      raise exception 'PIN must be provided';
+    end if;
+  end if;
+
+  return query
+  update public.pages p
+  set
+    is_published = v_is_published,
+    visibility = next_visibility,
+    pin_hash = v_pin_hash,
+    pin_unlock_secret = v_secret,
+    blocks = case
+      when jsonb_typeof(p.blocks) = 'object' then
+        jsonb_set(
+          p.blocks,
+          '{meta}',
+          coalesce(p.blocks->'meta', '{}'::jsonb) ||
+          jsonb_build_object('visibility', next_visibility, 'has_pin', v_has_pin),
+          true
+        )
+      else
+        jsonb_build_object(
+          'type', 'doc',
+          'content', '[]'::jsonb,
+          'blocks', coalesce(p.blocks, '[]'::jsonb),
+          'meta', jsonb_build_object('visibility', next_visibility, 'has_pin', v_has_pin)
+        )
+    end
+  where p.id = any(target_ids)
+  returning p.id, p.is_published, p.blocks, p.updated_at;
+end;
+$$;
+
+revoke all on function public.admin_set_page_visibility(uuid[], text, text, boolean) from public;
+grant execute on function public.admin_set_page_visibility(uuid[], text, text, boolean) to authenticated;
+
+create or replace function public.lookup_pin_page_meta(
+  target_slug text default null,
+  target_id uuid default null
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_target public.pages%rowtype;
+  v_pin_root public.pages%rowtype;
+  v_has_private boolean := false;
+begin
+  select p.* into v_target
+  from public.pages p
+  where p.deleted_at is null
+    and ((target_id is not null and p.id = target_id) or (target_id is null and p.slug = target_slug))
+  limit 1;
+
+  if not found then
+    return jsonb_build_object('exists', false);
+  end if;
+
+  with recursive chain as (
+    select p.*, 0 as depth
+    from public.pages p
+    where p.id = v_target.id
+    union all
+    select parent.*, c.depth + 1
+    from public.pages parent
+    join chain c on c.parent_id = parent.id
+    where c.depth < 32
+  )
+  select
+    exists(select 1 from chain where deleted_at is not null or visibility = 'private')
+  into v_has_private;
+
+  if v_has_private then
+    return jsonb_build_object('exists', false);
+  end if;
+
+  with recursive chain as (
+    select p.*, 0 as depth
+    from public.pages p
+    where p.id = v_target.id
+    union all
+    select parent.*, c.depth + 1
+    from public.pages parent
+    join chain c on c.parent_id = parent.id
+    where c.depth < 32
+  )
+  select * into v_pin_root
+  from chain
+  where visibility = 'pin' and pin_hash is not null
+  order by depth desc
+  limit 1;
+
+  if not found then
+    return jsonb_build_object('exists', false);
+  end if;
+
+  return jsonb_build_object(
+    'exists', true,
+    'target_id', v_target.id,
+    'root_id', v_pin_root.id,
+    'root_slug', v_pin_root.slug,
+    'root_title', v_pin_root.title,
+    'root_icon', v_pin_root.icon,
+    'root_is_folder', (
+      v_pin_root.parent_id is null or
+      (jsonb_typeof(v_pin_root.blocks) = 'object' and coalesce((v_pin_root.blocks->'meta'->>'is_folder')::boolean, false))
+    )
+  );
+end;
+$$;
+
+revoke all on function public.lookup_pin_page_meta(text, uuid) from public;
+grant execute on function public.lookup_pin_page_meta(text, uuid) to anon, authenticated;
+
+create or replace function public.verify_pin_and_fetch_pages(
+  target_slug text default null,
+  target_id uuid default null,
+  candidate_pin text default null,
+  candidate_secret text default null
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_target public.pages%rowtype;
+  v_pin_root public.pages%rowtype;
+  v_has_private boolean := false;
+  v_pin_ok boolean := false;
+  v_secret_ok boolean := false;
+  v_pages jsonb := '[]'::jsonb;
+begin
+  select p.* into v_target
+  from public.pages p
+  where p.deleted_at is null
+    and ((target_id is not null and p.id = target_id) or (target_id is null and p.slug = target_slug))
+  limit 1;
+
+  if not found then
+    return jsonb_build_object('exists', false, 'unlocked', false);
+  end if;
+
+  with recursive chain as (
+    select p.*, 0 as depth
+    from public.pages p
+    where p.id = v_target.id
+    union all
+    select parent.*, c.depth + 1
+    from public.pages parent
+    join chain c on c.parent_id = parent.id
+    where c.depth < 32
+  )
+  select
+    exists(select 1 from chain where deleted_at is not null or visibility = 'private')
+  into v_has_private;
+
+  if v_has_private then
+    return jsonb_build_object('exists', false, 'unlocked', false);
+  end if;
+
+  with recursive chain as (
+    select p.*, 0 as depth
+    from public.pages p
+    where p.id = v_target.id
+    union all
+    select parent.*, c.depth + 1
+    from public.pages parent
+    join chain c on c.parent_id = parent.id
+    where c.depth < 32
+  )
+  select * into v_pin_root
+  from chain
+  where visibility = 'pin' and pin_hash is not null
+  order by depth desc
+  limit 1;
+
+  if not found then
+    return jsonb_build_object('exists', false, 'unlocked', false);
+  end if;
+
+  v_secret_ok :=
+    nullif(btrim(coalesce(candidate_secret, '')), '') is not null and
+    v_pin_root.pin_unlock_secret is not null and
+    btrim(candidate_secret) = v_pin_root.pin_unlock_secret;
+
+  v_pin_ok :=
+    nullif(btrim(coalesce(candidate_pin, '')), '') is not null and
+    v_pin_root.pin_hash is not null and
+    crypt(btrim(candidate_pin), v_pin_root.pin_hash) = v_pin_root.pin_hash;
+
+  if not (v_secret_ok or v_pin_ok) then
+    return jsonb_build_object('exists', true, 'unlocked', false);
+  end if;
+
+  with recursive subtree as (
+    select p.*, 0 as depth
+    from public.pages p
+    where p.id = v_pin_root.id and p.deleted_at is null and p.visibility <> 'private'
+    union all
+    select child.*, s.depth + 1
+    from public.pages child
+    join subtree s on child.parent_id = s.id
+    where child.deleted_at is null and child.visibility <> 'private' and s.depth < 32
+  )
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', s.id,
+        'parent_id', s.parent_id,
+        'slug', s.slug,
+        'title', s.title,
+        'icon', s.icon,
+        'cover_url', s.cover_url,
+        'content_md', s.content_md,
+        'blocks', s.blocks,
+        'position', s.position,
+        'is_published', s.is_published,
+        'deleted_at', s.deleted_at,
+        'created_at', s.created_at,
+        'updated_at', s.updated_at,
+        'content_loaded', true
+      )
+      order by s.position asc, s.created_at asc
+    ),
+    '[]'::jsonb
+  )
+  into v_pages
+  from subtree s;
+
+  return jsonb_build_object(
+    'exists', true,
+    'unlocked', true,
+    'target_id', v_target.id,
+    'root_id', v_pin_root.id,
+    'unlock_secret', v_pin_root.pin_unlock_secret,
+    'pages', v_pages
+  );
+end;
+$$;
+
+revoke all on function public.verify_pin_and_fetch_pages(text, uuid, text, text) from public;
+grant execute on function public.verify_pin_and_fetch_pages(text, uuid, text, text) to anon, authenticated;
+
+-- Migration for existing deployments (idempotent, preserves all data).
+-- Run this block in Supabase SQL Editor (and re-run the 3 PIN functions above if migrating an older DB):
+--   alter table public.pages add column if not exists visibility text not null default 'private';
+--   alter table public.pages drop constraint if exists pages_visibility_check;
+--   alter table public.pages add constraint pages_visibility_check check (visibility in ('public', 'private', 'pin'));
+--   alter table public.pages add column if not exists pin_hash text;
+--   alter table public.pages add column if not exists pin_unlock_secret text;
+--   update public.pages set visibility = case when is_published then 'public' else 'private' end where visibility is null or (is_published = true and visibility = 'private');
+--   alter table public.pages enable row level security;
+--   alter table public.admin_profiles enable row level security;
+--   alter table public._system_ping enable row level security;
+--   revoke all on public.pages from anon, authenticated;
+--   grant select (id, parent_id, slug, title, icon, cover_url, content_md, blocks, position, is_published, visibility, deleted_at, created_at, updated_at) on public.pages to anon;
+--   grant select, insert, update, delete on public.pages to authenticated;
+--   drop policy if exists "Publik hanya dapat membaca halaman yang diterbitkan" on public.pages;
+--   create policy "Publik hanya dapat membaca halaman yang diterbitkan" on public.pages for select to anon, authenticated using ((is_published = true and visibility = 'public' and deleted_at is null) or public.is_admin());
+--   revoke all on public.admin_profiles from anon, authenticated;
+--   grant select on public.admin_profiles to authenticated;
+--   revoke all on public._system_ping from anon, authenticated;
 
 -- Manual Admin registration step (run after creating the Admin account in Supabase Auth):
 -- insert into public.admin_profiles (user_id) values ('<ADMIN_AUTH_USER_UUID>');

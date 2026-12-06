@@ -6,7 +6,7 @@ import {
 import { getCachedPages } from "@/lib/storage/dexie";
 import {
   fetchRemotePages,
-  getSupabaseClient,
+  fetchRemoteStorageUsage,
   isSupabaseConfigured,
 } from "@/lib/storage/supabase";
 import type { WorkspacePage } from "@/types/workspace";
@@ -79,67 +79,8 @@ async function scanSupabaseStorageUsage(): Promise<{
   filesCount: number;
   restricted: boolean;
 }> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return { bytes: 0, bucketsCount: 0, filesCount: 0, restricted: false };
-  }
-
   try {
-    const { data: buckets, error } = await client.storage.listBuckets();
-    if (error || !buckets) {
-      return { bytes: 0, bucketsCount: 0, filesCount: 0, restricted: true };
-    }
-
-    let totalBytes = 0;
-    let totalFiles = 0;
-    let restricted = false;
-
-    for (const bucket of buckets) {
-      const prefixQueue: string[] = [""];
-      const visitedPrefixes = new Set<string>();
-      const MAX_FOLDER_SCANS = 40;
-
-      while (prefixQueue.length > 0 && visitedPrefixes.size < MAX_FOLDER_SCANS) {
-        const prefix = prefixQueue.shift()!;
-        if (visitedPrefixes.has(prefix)) continue;
-        visitedPrefixes.add(prefix);
-
-        const { data: entries, error: listError } = await client.storage
-          .from(bucket.name)
-          .list(prefix, { limit: 1000 });
-
-        if (listError) {
-          restricted = true;
-          break;
-        }
-
-        for (const entry of entries ?? []) {
-          if (!entry.name) continue;
-          // Folders returned by Supabase Storage list() have id === null.
-          if (entry.id === null) {
-            const nextPrefix = `${prefix}${entry.name}/`;
-            if (!visitedPrefixes.has(nextPrefix)) {
-              prefixQueue.push(nextPrefix);
-            }
-            continue;
-          }
-
-          totalFiles += 1;
-          const rawSize = (entry.metadata as Record<string, unknown> | null)?.size;
-          const parsedSize = typeof rawSize === "number" ? rawSize : Number(rawSize ?? 0);
-          if (Number.isFinite(parsedSize) && parsedSize > 0) {
-            totalBytes += parsedSize;
-          }
-        }
-      }
-    }
-
-    return {
-      bytes: totalBytes,
-      bucketsCount: buckets.length,
-      filesCount: totalFiles,
-      restricted,
-    };
+    return await fetchRemoteStorageUsage();
   } catch {
     return { bytes: 0, bucketsCount: 0, filesCount: 0, restricted: true };
   }

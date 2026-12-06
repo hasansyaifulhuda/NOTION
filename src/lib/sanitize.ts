@@ -3,6 +3,36 @@ import type { EditorBlock, TiptapDocument } from "@/types/workspace";
 const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{3,8}$/;
+const DRIVE_FILE_ID_REGEX = /^[a-zA-Z0-9_-]{4,160}$/;
+const CONTROL_CHAR_REGEX = /[\u0000-\u001f\u007f]/;
+const LOCAL_SVG_FRAGMENT_REGEX = /^#[A-Za-z_][A-Za-z0-9_.:-]*$/;
+const FORBIDDEN_SVG_TAGS = new Set([
+  "script",
+  "foreignobject",
+  "iframe",
+  "object",
+  "embed",
+  "applet",
+  "meta",
+  "link",
+  "base",
+  "form",
+  "input",
+  "button",
+  "textarea",
+  "animate",
+  "animatetransform",
+  "animatemotion",
+  "set",
+  "handler",
+  "listener",
+]);
+
+export function sanitizeDriveFileId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return DRIVE_FILE_ID_REGEX.test(trimmed) ? trimmed : undefined;
+}
 
 export function isValidSlug(slug: string): boolean {
   return SLUG_REGEX.test(slug);
@@ -11,14 +41,19 @@ export function isValidSlug(slug: string): boolean {
 // Allows internal ?page=slug links, safe root-relative paths, and http(s)/mailto URIs.
 export function sanitizeSafeUrl(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
 
   if (trimmed.startsWith("?page=")) {
     const slug = trimmed.slice("?page=".length);
     return isValidSlug(slug) ? trimmed : null;
   }
 
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !/\s/.test(trimmed)) {
+  if (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !trimmed.startsWith("/\\") &&
+    !/\s/.test(trimmed)
+  ) {
     return trimmed;
   }
 
@@ -34,7 +69,7 @@ export function sanitizeSafeUrl(raw: string): string | null {
 // Normalizes user-entered URLs by prepending https:// when no protocol or leading slash is provided.
 export function normalizeAndSanitizeUrl(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
 
   if (
     trimmed.startsWith("?page=") ||
@@ -54,12 +89,13 @@ export function normalizeAndSanitizeUrl(raw: string): string | null {
 
 export function sanitizeImageUrl(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
 
   // Allow safe root-relative static assets (e.g. /showcase/ratio-square.svg).
   if (
     trimmed.startsWith("/") &&
     !trimmed.startsWith("//") &&
+    !trimmed.startsWith("/\\") &&
     !/[\s"'()\\]/.test(trimmed)
   ) {
     return trimmed;
@@ -161,18 +197,112 @@ function sanitizeNode(node: unknown): Record<string, unknown> | null {
   return out;
 }
 
+function sanitizeSvgCssText(css: string): string {
+  // Preserve internal url(#marker-id) used by Mermaid connectors while blocking external url(), @import, and legacy expressions.
+  return css
+    .replace(/@import\b[^;]*;?/gi, "")
+    .replace(/expression\s*\([^)]*\)/gi, "")
+    .replace(/(?:javascript|vbscript)\s*:/gi, "")
+    .replace(/url\(\s*(?!["']?#)[^)]*\)/gi, "none");
+}
+
+function stripSvgRegexFallback(rawSvg: string): string {
+  let current = rawSvg;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = current
+      .replace(
+        /<(?:script|foreignObject|iframe|object|embed|applet|meta|link|base|form|animate|animateTransform|animateMotion|set|handler|listener)\b[^>]*>[\s\S]*?<\/(?:script|foreignObject|iframe|object|embed|applet|meta|link|base|form|animate|animateTransform|animateMotion|set|handler|listener)\s*>/gi,
+        ""
+      )
+      .replace(
+        /<(?:script|foreignObject|iframe|object|embed|applet|meta|link|base|form|input|button|textarea|animate|animateTransform|animateMotion|set|handler|listener)\b[^>]*\/?>/gi,
+        ""
+      )
+      .replace(
+        /(?:^|[\s/])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s>]+)/gi,
+        " "
+      )
+      .replace(
+        /(?:^|[\s/])(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data)[^"]*"|'\s*(?:javascript|vbscript|data)[^']*'|`[^`]*`|(?:javascript|vbscript|data)[^\s>]*)/gi,
+        " "
+      );
+    if (next === current) break;
+    current = next;
+  }
+  return current.replace(
+    /<style\b[^>]*>([\s\S]*?)<\/style>/gi,
+    (_, css: string) => `<style>${sanitizeSvgCssText(css)}</style>`
+  );
+}
+
 export function sanitizeSvgMarkup(rawSvg: string): string {
   if (!rawSvg || typeof rawSvg !== "string") return "";
-  return rawSvg
-    .replace(/<script\b[\s\S]*?<\/script>/gi, "")
-    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, "")
-    .replace(/<(?:iframe|object|embed|applet|meta|link)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|meta|link)>/gi, "")
-    .replace(/<(?:iframe|object|embed|applet|meta|link)\b[^>]*\/?>/gi, "")
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(
-      /\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi,
-      ""
-    );
+
+  if (typeof DOMParser !== "undefined" && typeof XMLSerializer !== "undefined") {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(rawSvg, "image/svg+xml");
+      const parserError = doc.querySelector("parsererror");
+      const root = doc.documentElement;
+
+      if (!parserError && root && root.tagName.toLowerCase() === "svg") {
+        const walkAndClean = (el: Element) => {
+          for (const child of Array.from(el.children)) {
+            const tag = child.tagName.toLowerCase();
+            if (FORBIDDEN_SVG_TAGS.has(tag)) {
+              child.remove();
+              continue;
+            }
+            if (tag === "style") {
+              child.textContent = sanitizeSvgCssText(child.textContent ?? "");
+            }
+            for (const attr of Array.from(child.attributes)) {
+              const nameLower = attr.name.toLowerCase();
+              const val = attr.value.trim();
+              if (nameLower.startsWith("on")) {
+                child.removeAttribute(attr.name);
+                continue;
+              }
+              if (nameLower === "style") {
+                const cleanedStyle = sanitizeSvgCssText(val);
+                if (cleanedStyle !== val) {
+                  child.setAttribute(attr.name, cleanedStyle);
+                }
+                continue;
+              }
+              if (
+                nameLower === "href" ||
+                nameLower === "xlink:href" ||
+                nameLower === "src"
+              ) {
+                const isLocalRef = LOCAL_SVG_FRAGMENT_REGEX.test(val);
+                if (tag === "use") {
+                  if (!isLocalRef) child.removeAttribute(attr.name);
+                } else if (!isLocalRef && !sanitizeImageUrl(val)) {
+                  child.removeAttribute(attr.name);
+                }
+              }
+            }
+            walkAndClean(child);
+          }
+        };
+
+        for (const attr of Array.from(root.attributes)) {
+          if (attr.name.toLowerCase().startsWith("on")) {
+            root.removeAttribute(attr.name);
+          } else if (attr.name.toLowerCase() === "style") {
+            root.setAttribute(attr.name, sanitizeSvgCssText(attr.value));
+          }
+        }
+        walkAndClean(root);
+        return new XMLSerializer().serializeToString(root);
+      }
+    } catch {
+      // Fall through to regex sanitizer if XML parsing fails.
+    }
+  }
+
+  return stripSvgRegexFallback(rawSvg);
 }
 
 export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
@@ -188,10 +318,7 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       .map((rawItem) => {
         if (!rawItem || typeof rawItem !== "object") return null;
         const rec = rawItem as unknown as Record<string, unknown>;
-        const itemFileId =
-          typeof rec.fileId === "string" && rec.fileId.trim()
-            ? rec.fileId.trim()
-            : undefined;
+        const itemFileId = sanitizeDriveFileId(rec.fileId);
         const itemSafeSrc =
           typeof rec.src === "string" ? sanitizeImageUrl(rec.src) : null;
         if (!itemSafeSrc && !itemFileId) return null;
@@ -210,11 +337,13 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
 
+    const safeBlockFileId = sanitizeDriveFileId(block.fileId);
+    block.fileId = safeBlockFileId;
     const safeSrc = typeof block.src === "string" ? sanitizeImageUrl(block.src) : null;
     const hasPlaceholderLabel =
       (typeof block.caption === "string" && block.caption.trim().length > 0) ||
       (typeof block.alt === "string" && block.alt.trim().length > 0);
-    if (sanitizedItems.length === 0 && !safeSrc && !block.fileId && !hasPlaceholderLabel) {
+    if (sanitizedItems.length === 0 && !safeSrc && !safeBlockFileId && !hasPlaceholderLabel) {
       return null;
     }
 
@@ -226,7 +355,7 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
       block.images = undefined;
       block.src =
         safeSrc ??
-        (block.fileId ? `https://lh3.googleusercontent.com/d/${block.fileId}=w1600` : "");
+        (safeBlockFileId ? `https://lh3.googleusercontent.com/d/${safeBlockFileId}=w1600` : "");
     }
 
     const rawWidth = typeof block.width === "string" ? block.width.trim() : "";
@@ -326,6 +455,7 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
     const safeUrl = typeof block.url === "string" ? sanitizeSafeUrl(block.url) : null;
     if (!safeUrl) return null;
     block.url = safeUrl;
+    block.fileId = sanitizeDriveFileId(block.fileId);
   }
   if (block.type === "video") {
     if (typeof block.url === "string" && block.url.trim()) {
@@ -556,6 +686,14 @@ export function sanitizeTiptapDocument(value: unknown): TiptapDocument {
     const isFolder = rawMeta.is_folder === true ? true : undefined;
     const isPublic =
       typeof rawMeta.is_public === "boolean" ? rawMeta.is_public : undefined;
+    const visibility =
+      rawMeta.visibility === "public" ||
+      rawMeta.visibility === "private" ||
+      rawMeta.visibility === "pin"
+        ? rawMeta.visibility
+        : undefined;
+    const hasPin =
+      typeof rawMeta.has_pin === "boolean" ? rawMeta.has_pin : undefined;
     const sectionId =
       typeof rawMeta.section_id === "string" && rawMeta.section_id.trim()
         ? rawMeta.section_id.trim().slice(0, 64)
@@ -585,6 +723,8 @@ export function sanitizeTiptapDocument(value: unknown): TiptapDocument {
       isSection ||
       isFolder ||
       isPublic !== undefined ||
+      visibility !== undefined ||
+      hasPin !== undefined ||
       sectionId ||
       groupSectionId ||
       (contentSections && contentSections.length > 0)
@@ -596,6 +736,8 @@ export function sanitizeTiptapDocument(value: unknown): TiptapDocument {
         ...(isSection ? { is_section: true } : {}),
         ...(isFolder ? { is_folder: true } : {}),
         ...(isPublic !== undefined ? { is_public: isPublic } : {}),
+        ...(visibility !== undefined ? { visibility } : {}),
+        ...(hasPin !== undefined ? { has_pin: hasPin } : {}),
         ...(sectionId ? { section_id: sectionId } : {}),
         ...(groupSectionId ? { group_section_id: groupSectionId } : {}),
         ...(contentSections && contentSections.length > 0
