@@ -5,6 +5,7 @@ import {
   sanitizeCoverUrl,
   sanitizeTiptapDocument,
 } from "@/lib/sanitize";
+import { CURRENT_SCHEMA_VERSION, migratePageSchema } from "@/lib/schemaMigration";
 import { isSupabaseConfigured } from "@/lib/storage/supabase";
 import type {
   BackupSnapshot,
@@ -274,13 +275,16 @@ export function buildJsonBackup(
     };
   });
 
+  const nowIso = new Date().toISOString();
   const snapshot = {
     version: 1 as const,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     workspace: "cloudnote" as const,
     export_scope: scope,
     root_title: options?.rootTitle ?? "CLOUDNOTE Workspace",
     total_pages: exportedPages.length,
-    exported_at: new Date().toISOString(),
+    exported_at: nowIso,
+    exportedAt: nowIso,
     pages: exportedPages,
     ...(options?.pageMarks && options.pageMarks.length > 0
       ? { page_marks: options.pageMarks }
@@ -352,7 +356,7 @@ function validateRestoredPage(raw: unknown, index: number): WorkspacePage {
       ? { ...rawBlocks, meta: item.meta }
       : item.blocks;
 
-  return {
+  return migratePageSchema({
     id,
     parent_id:
       typeof item.parent_id === "string" && item.parent_id.trim()
@@ -385,7 +389,7 @@ function validateRestoredPage(raw: unknown, index: number): WorkspacePage {
         ? item.updated_at
         : now,
     content_loaded: true,
-  };
+  });
 }
 
 export function parseBackupSnapshotFull(rawJson: string): {
@@ -592,15 +596,43 @@ async function setDriveFilePublicReader(
   }
 }
 
-// Multipart upload to Drive v3 so Admin can store media and JSON/Markdown backups directly from the browser.
-export async function uploadFileToGDrive(
+async function ensureDriveFilePublicWithRetry(
+  initialToken: string,
+  fileId: string
+): Promise<void> {
+  let token = initialToken;
+  const delays = [500, 1000];
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    try {
+      await setDriveFilePublicReader(token, fileId);
+      return;
+    } catch (error) {
+      if (error instanceof DriveAuthError && error.status === 401 && attempt < delays.length) {
+        token = await requestGDriveAccessToken(true);
+        continue;
+      }
+      if (
+        error instanceof DriveAuthError &&
+        error.status === 403
+      ) {
+        throw error;
+      }
+      const delay = delays[attempt];
+      if (delay === undefined) {
+        throw error;
+      }
+      await new Promise((resolve) => globalThis.setTimeout(resolve, delay));
+    }
+  }
+}
+
+async function uploadDriveFileCore(
   accessToken: string,
   fileName: string,
   mimeType: string,
   content: Blob | string,
-  targetFolderId?: string,
-  makePublic = false
-): Promise<GDriveUploadResult> {
+  targetFolderId?: string
+): Promise<{ id: string; name: string; webViewLink?: string }> {
   const { folderId } = getGDriveConfig();
   const destinationFolder = targetFolderId || folderId;
   if (!destinationFolder) {
@@ -645,31 +677,57 @@ export async function uploadFileToGDrive(
     throwDriveHttpError(response.status, "Unggahan Google Drive gagal");
   }
 
-  const data = (await response.json()) as {
+  return (await response.json()) as {
     id: string;
     name: string;
     webViewLink?: string;
   };
+}
+
+// Multipart upload to Drive v3 keeping files private by default; only marks anyone-reader when explicitly requested for public pages.
+export async function uploadFileToGDrive(
+  accessToken: string,
+  fileName: string,
+  mimeType: string,
+  content: Blob | string,
+  targetFolderId?: string,
+  makePublic = false
+): Promise<GDriveUploadResult> {
+  const data = await uploadDriveFileCore(
+    accessToken,
+    fileName,
+    mimeType,
+    content,
+    targetFolderId
+  );
 
   if (makePublic) {
-    await setDriveFilePublicReader(accessToken, data.id);
+    await ensureDriveFilePublicWithRetry(accessToken, data.id);
+    return {
+      id: data.id,
+      name: data.name,
+      webViewLink:
+        data.webViewLink ?? `https://drive.google.com/file/d/${data.id}/view`,
+      previewUrl: `https://lh3.googleusercontent.com/d/${data.id}=w1600`,
+    };
   }
 
   return {
     id: data.id,
     name: data.name,
-    webViewLink:
-      data.webViewLink ?? `https://drive.google.com/file/d/${data.id}/view`,
-    previewUrl: `https://lh3.googleusercontent.com/d/${data.id}=w1600`,
+    webViewLink: `/api/media/${encodeURIComponent(data.id)}?download=1`,
+    previewUrl: `/api/media/${encodeURIComponent(data.id)}`,
   };
 }
 
 export async function uploadMediaViaOAuth(
   file: File,
   targetFolderId?: string,
-  customFileName?: string
+  customFileName?: string,
+  options?: { makePublic?: boolean }
 ): Promise<GDriveUploadResult> {
   const finalName = customFileName?.trim() || file.name;
+  const makePublic = Boolean(options?.makePublic);
   const runUpload = async (forceRefresh: boolean) => {
     const token = await requestGDriveAccessToken(forceRefresh);
     return uploadFileToGDrive(
@@ -678,7 +736,7 @@ export async function uploadMediaViaOAuth(
       file.type || "application/octet-stream",
       file,
       targetFolderId,
-      true
+      makePublic
     );
   };
 

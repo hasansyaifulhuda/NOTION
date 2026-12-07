@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   blocksToPlainText,
+  getPageVisibility,
   normalizeBlockImages,
   parseBlocksFromPage,
   serializeBlocksToDoc,
@@ -21,6 +22,7 @@ import {
   sanitizeSafeUrl,
 } from "@/lib/sanitize";
 import { isGDriveConfigured, uploadMediaViaOAuth } from "@/lib/storage/gdrive";
+import { enqueueImageOutbox } from "@/lib/storage/offlineMediaQueue";
 import type {
   AccessRole,
   EditorBlock,
@@ -35,8 +37,7 @@ import {
   buildBlockFromCatalog,
   duplicateBlockWithFreshIds,
 } from "@/components/editor/blockMutations";
-import { BlockRenderer } from "@/components/editor/BlockRenderer";
-import { BlockToolbar } from "@/components/editor/BlockToolbar";
+import { BlockRow } from "@/components/editor/BlockRow";
 import { DriveFolderPickerModal } from "@/components/editor/DriveFolderPickerModal";
 import { HeadingMinibar, type TocHeading } from "@/components/editor/HeadingMinibar";
 import { toggleSuperscriptSelection } from "@/components/editor/InlineText";
@@ -68,6 +69,16 @@ interface BlockEditorProps {
   onOpenAiPaste?: (afterBlockId?: string | null) => void;
   onNotify?: (message: string) => void;
 }
+
+const CLOSED_MENTION_MENU: MentionMenuState = {
+  open: false,
+  blockId: "",
+  query: "",
+  triggerStart: 0,
+  cursorEnd: 0,
+  selectedIndex: 0,
+};
+const EMPTY_MENTION_CANDIDATES: WorkspacePage[] = [];
 
 export function BlockEditor({
   page,
@@ -161,6 +172,14 @@ export function BlockEditor({
 
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
+  const editingBlockIdRef = useRef(editingBlockId);
+  editingBlockIdRef.current = editingBlockId;
+  const mentionMenuRef = useRef(mentionMenu);
+  mentionMenuRef.current = mentionMenu;
+  const onOpenAiPasteRef = useRef(onOpenAiPaste);
+  onOpenAiPasteRef.current = onOpenAiPaste;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
   const pendingCommitTimerRef = useRef<number | null>(null);
   const pendingCommitBlocksRef = useRef<EditorBlock[] | null>(null);
   const onSaveContentRef = useRef(onSaveContent);
@@ -269,9 +288,173 @@ export function BlockEditor({
       .slice(0, 8);
   }, [allPages, mentionMenu.open, mentionMenu.query, page.id]);
 
+  const applyUploadedImagesToBlocks = useCallback(
+    (
+      baseBlocks: EditorBlock[],
+      uploadedImages: ImageBlockItem[],
+      newBlockIds: string[],
+      insertCursorStart: number
+    ): EditorBlock[] => {
+      if (uploadedImages.length === 0) return baseBlocks;
+      const appendTarget = appendImagesTargetRef.current;
+      const replaceImgItem = replaceImageItemRef.current;
+      let nextBlocks = [...baseBlocks];
+
+      if (replaceImgItem) {
+        const replacement = uploadedImages[0]!;
+        nextBlocks = nextBlocks.map((b) => {
+          if (b.id !== replaceImgItem.blockId) return b;
+          const current = normalizeBlockImages(b);
+          const updated =
+            current.length === 0
+              ? [
+                  {
+                    ...replacement,
+                    caption: b.caption ?? "",
+                    alt: replacement.alt || b.alt || "Gambar",
+                  },
+                ]
+              : current.map((it) =>
+                  it.id === replaceImgItem.itemId
+                    ? {
+                        ...it,
+                        fileId: replacement.fileId,
+                        src: replacement.src,
+                        alt: replacement.alt,
+                      }
+                    : it
+                );
+          return {
+            ...b,
+            images: updated,
+            src: updated[0]?.src ?? b.src,
+            fileId: updated[0]?.fileId ?? b.fileId,
+            alt: updated[0]?.alt ?? b.alt,
+          };
+        });
+      } else if (appendTarget) {
+        nextBlocks = nextBlocks.map((b) => {
+          if (b.id !== appendTarget.blockId) return b;
+          const current = normalizeBlockImages(b);
+          const merged = [
+            ...current,
+            ...uploadedImages.slice(0, appendTarget.maxAdd),
+          ].slice(0, 4);
+          return {
+            ...b,
+            images: merged,
+            src: merged[0]?.src ?? b.src,
+            fileId: merged[0]?.fileId ?? b.fileId,
+          };
+        });
+      } else {
+        let cursor = insertCursorStart;
+        for (
+          let chunkStart = 0, blockIdx = 0;
+          chunkStart < uploadedImages.length;
+          chunkStart += 4, blockIdx += 1
+        ) {
+          const chunk = uploadedImages.slice(chunkStart, chunkStart + 4);
+          const newImgBlock: EditorBlock = {
+            id: newBlockIds[blockIdx] ?? crypto.randomUUID(),
+            type: "image",
+            ...(chunk[0]?.fileId ? { fileId: chunk[0].fileId } : {}),
+            src: chunk[0]!.src,
+            alt: chunk[0]!.alt,
+            width: "100%",
+            align: "center",
+            gridMode: "auto",
+            verticalAlign: "top",
+            images: chunk,
+          };
+          if (cursor >= 0) {
+            cursor += 1;
+            nextBlocks.splice(cursor, 0, newImgBlock);
+          } else {
+            nextBlocks.push(newImgBlock);
+          }
+        }
+      }
+
+      return nextBlocks;
+    },
+    []
+  );
+
+  const enqueueOfflineImages = useCallback(
+    async (imageFiles: File[], customNames?: string[], folderId?: string) => {
+      const insertAfterId = insertAfterBlockIdRef.current;
+      const baseBlocks = blocksRef.current;
+      const insertCursor = insertAfterId
+        ? baseBlocks.findIndex((b) => b.id === insertAfterId)
+        : -1;
+      const isPublicAsset =
+        page.is_published && getPageVisibility(page) === "public";
+      const existingTargetBlockId =
+        replaceImageItemRef.current?.blockId ??
+        appendImagesTargetRef.current?.blockId ??
+        null;
+      const chunkCount = Math.max(1, Math.ceil(imageFiles.length / 4));
+      const newBlockIds = Array.from({ length: chunkCount }, () =>
+        crypto.randomUUID()
+      );
+      const queuedImages: ImageBlockItem[] = [];
+
+      for (let i = 0; i < imageFiles.length; i += 1) {
+        const file = imageFiles[i]!;
+        const targetBlockId =
+          existingTargetBlockId ??
+          newBlockIds[Math.floor(i / 4)] ??
+          newBlockIds[0]!;
+        const { entry, localSrc } = await enqueueImageOutbox({
+          pageId: page.id,
+          blockId: targetBlockId,
+          file,
+          fileName: customNames?.[i] || file.name,
+          folderId,
+          makePublic: isPublicAsset,
+        });
+        queuedImages.push({
+          id: crypto.randomUUID(),
+          src: localSrc,
+          alt: entry.fileName,
+          caption: "",
+          width: "100%",
+        });
+      }
+
+      const nextBlocks = applyUploadedImagesToBlocks(
+        baseBlocks,
+        queuedImages,
+        newBlockIds,
+        insertCursor
+      );
+      commitBlocks(nextBlocks);
+      replaceBlockIdRef.current = null;
+      videoUploadBlockIdRef.current = null;
+      appendImagesTargetRef.current = null;
+      replaceImageItemRef.current = null;
+      insertAfterBlockIdRef.current = null;
+      onNotify?.(
+        queuedImages.length === 1
+          ? "Foto disimpan ke antrean offline. Otomatis terunggah saat online."
+          : `${queuedImages.length} foto disimpan ke antrean offline. Otomatis terunggah saat online.`
+      );
+    },
+    [page, applyUploadedImagesToBlocks, commitBlocks, onNotify]
+  );
+
   const queueFilesForDrive = useCallback(
     (files: File[]) => {
       if (!isAdmin || files.length === 0) return;
+      const isOfflineNow =
+        typeof navigator !== "undefined" && !navigator.onLine;
+      const allImages = files.every((f) => f.type.startsWith("image/"));
+      if ((isOfflineNow || !isGDriveConfigured()) && allImages) {
+        setUploadError(null);
+        void enqueueOfflineImages(files);
+        return;
+      }
       if (!isGDriveConfigured()) {
         setUploadError(
           "Google Drive belum dikonfigurasi pada environment (.env.local)."
@@ -283,7 +466,7 @@ export function BlockEditor({
       setModalUploadError(null);
       setPendingUploadFiles(files);
     },
-    [isAdmin]
+    [isAdmin, enqueueOfflineImages]
   );
 
   const openFilePicker = useCallback(
@@ -526,6 +709,45 @@ export function BlockEditor({
     return () => document.removeEventListener("mouseup", handleMouseUp);
   }, [isAdmin]);
 
+  useEffect(() => {
+    function onMediaSynced(event: Event) {
+      const detail = (
+        event as CustomEvent<{
+          pageId?: string;
+          replacements?: Array<{ localSrc: string; fileId: string; src: string }>;
+        }>
+      ).detail;
+      if (!detail || detail.pageId !== page.id || !detail.replacements?.length) {
+        return;
+      }
+      const repMap = new Map(detail.replacements.map((r) => [r.localSrc, r]));
+      setBlocks((prev) =>
+        prev.map((b) => {
+          if (b.type !== "image") return b;
+          const nextImages = b.images?.map((it) => {
+            const match = repMap.get(it.src);
+            return match ? { ...it, fileId: match.fileId, src: match.src } : it;
+          });
+          const primaryMatch = b.src ? repMap.get(b.src) : undefined;
+          const imagesChanged = nextImages?.some(
+            (it, idx) => it !== b.images?.[idx]
+          );
+          if (!primaryMatch && !imagesChanged) return b;
+          return {
+            ...b,
+            ...(primaryMatch
+              ? { fileId: primaryMatch.fileId, src: primaryMatch.src }
+              : {}),
+            ...(nextImages ? { images: nextImages } : {}),
+          };
+        })
+      );
+    }
+
+    window.addEventListener("cloudnote:media-synced", onMediaSynced);
+    return () => window.removeEventListener("cloudnote:media-synced", onMediaSynced);
+  }, [page.id]);
+
   const handleConfirmDriveUpload = useCallback(
     async (folderId: string | undefined, renamedFileNames: string[]) => {
       if (!isAdmin || pendingUploadFiles.length === 0) return;
@@ -542,13 +764,63 @@ export function BlockEditor({
           ? nextBlocks.findIndex((b) => b.id === insertAfterId)
           : -1;
 
+        const existingTargetBlockId =
+          replaceImgItem?.blockId ?? appendTarget?.blockId ?? null;
+        const chunkCount = Math.max(1, Math.ceil(pendingUploadFiles.length / 4));
+        const newBlockIds = Array.from({ length: chunkCount }, () =>
+          crypto.randomUUID()
+        );
         const uploadedImages: ImageBlockItem[] = [];
+        let queuedCount = 0;
 
         for (let i = 0; i < pendingUploadFiles.length; i++) {
           const file = pendingUploadFiles[i]!;
           const customName = renamedFileNames[i] || file.name;
+          const isPublicAsset =
+            page.is_published && getPageVisibility(page) === "public";
           setUploadProgress(`Mengunggah ${i + 1}/${pendingUploadFiles.length}...`);
-          const uploaded = await uploadMediaViaOAuth(file, folderId, customName);
+
+          let uploaded: Awaited<ReturnType<typeof uploadMediaViaOAuth>> | null =
+            null;
+          if (typeof navigator === "undefined" || navigator.onLine) {
+            try {
+              uploaded = await uploadMediaViaOAuth(file, folderId, customName, {
+                makePublic: isPublicAsset,
+              });
+            } catch (uploadErr) {
+              if (!file.type.startsWith("image/")) {
+                throw uploadErr;
+              }
+            }
+          }
+
+          if (!uploaded && file.type.startsWith("image/")) {
+            const targetBlockId =
+              existingTargetBlockId ??
+              newBlockIds[Math.floor(i / 4)] ??
+              newBlockIds[0]!;
+            const { entry, localSrc } = await enqueueImageOutbox({
+              pageId: page.id,
+              blockId: targetBlockId,
+              file,
+              fileName: customName,
+              folderId,
+              makePublic: isPublicAsset,
+            });
+            uploadedImages.push({
+              id: crypto.randomUUID(),
+              src: localSrc,
+              alt: entry.fileName,
+              caption: "",
+              width: "100%",
+            });
+            queuedCount += 1;
+            continue;
+          }
+
+          if (!uploaded) {
+            throw new Error("Upload lampiran membutuhkan koneksi internet aktif.");
+          }
 
           if (videoTargetId && i === 0) {
             const driveVideoUrl =
@@ -606,76 +878,12 @@ export function BlockEditor({
         }
 
         if (uploadedImages.length > 0) {
-          if (replaceImgItem) {
-            const replacement = uploadedImages[0]!;
-            nextBlocks = nextBlocks.map((b) => {
-              if (b.id !== replaceImgItem.blockId) return b;
-              const current = normalizeBlockImages(b);
-              const updated =
-                current.length === 0
-                  ? [
-                      {
-                        ...replacement,
-                        caption: b.caption ?? "",
-                        alt: replacement.alt || b.alt || "Gambar",
-                      },
-                    ]
-                  : current.map((it) =>
-                      it.id === replaceImgItem.itemId
-                        ? {
-                            ...it,
-                            fileId: replacement.fileId,
-                            src: replacement.src,
-                            alt: replacement.alt,
-                          }
-                        : it
-                    );
-              return {
-                ...b,
-                images: updated,
-                src: updated[0]?.src ?? b.src,
-                fileId: updated[0]?.fileId ?? b.fileId,
-                alt: updated[0]?.alt ?? b.alt,
-              };
-            });
-          } else if (appendTarget) {
-            nextBlocks = nextBlocks.map((b) => {
-              if (b.id !== appendTarget.blockId) return b;
-              const current = normalizeBlockImages(b);
-              const merged = [
-                ...current,
-                ...uploadedImages.slice(0, appendTarget.maxAdd),
-              ].slice(0, 4);
-              return {
-                ...b,
-                images: merged,
-                src: merged[0]?.src ?? b.src,
-                fileId: merged[0]?.fileId ?? b.fileId,
-              };
-            });
-          } else {
-            for (let chunkStart = 0; chunkStart < uploadedImages.length; chunkStart += 4) {
-              const chunk = uploadedImages.slice(chunkStart, chunkStart + 4);
-              const newImgBlock: EditorBlock = {
-                id: crypto.randomUUID(),
-                type: "image",
-                fileId: chunk[0]!.fileId,
-                src: chunk[0]!.src,
-                alt: chunk[0]!.alt,
-                width: "100%",
-                align: "center",
-                gridMode: "auto",
-                verticalAlign: "top",
-                images: chunk,
-              };
-              if (insertCursor >= 0) {
-                insertCursor += 1;
-                nextBlocks.splice(insertCursor, 0, newImgBlock);
-              } else {
-                nextBlocks.push(newImgBlock);
-              }
-            }
-          }
+          nextBlocks = applyUploadedImagesToBlocks(
+            nextBlocks,
+            uploadedImages,
+            newBlockIds,
+            insertCursor
+          );
         }
 
         commitBlocks(nextBlocks);
@@ -686,11 +894,19 @@ export function BlockEditor({
         replaceImageItemRef.current = null;
         insertAfterBlockIdRef.current = null;
         setPendingUploadFiles([]);
-        onNotify?.(
-          count === 1
-            ? "1 file berhasil diunggah ke Google Drive."
-            : `${count} file berhasil diunggah ke Google Drive.`
-        );
+        if (queuedCount > 0) {
+          onNotify?.(
+            queuedCount === count
+              ? `${queuedCount} foto disimpan ke antrean offline. Otomatis terunggah saat online.`
+              : `${count - queuedCount} file terunggah ke Drive, ${queuedCount} foto masuk antrean offline.`
+          );
+        } else {
+          onNotify?.(
+            count === 1
+              ? "1 file berhasil diunggah ke Google Drive."
+              : `${count} file berhasil diunggah ke Google Drive.`
+          );
+        }
       } catch (error) {
         setModalUploadError(
           error instanceof Error
@@ -702,27 +918,42 @@ export function BlockEditor({
         setUploadProgress(null);
       }
     },
-    [isAdmin, pendingUploadFiles, commitBlocks, onNotify]
+    [
+      isAdmin,
+      page,
+      pendingUploadFiles,
+      applyUploadedImagesToBlocks,
+      commitBlocks,
+      onNotify,
+    ]
   );
 
-  function updateBlock(blockId: string, patch: Partial<EditorBlock>, immediate = false) {
-    commitBlocks(
-      blocksRef.current.map((b) => (b.id === blockId ? { ...b, ...patch } : b)),
-      immediate
-    );
-  }
+  const updateBlock = useCallback(
+    (blockId: string, patch: Partial<EditorBlock>, immediate = false) => {
+      commitBlocks(
+        blocksRef.current.map((b) => (b.id === blockId ? { ...b, ...patch } : b)),
+        immediate
+      );
+    },
+    [commitBlocks]
+  );
 
-  function setToggleOpenState(blockId: string, nextOpen: boolean) {
-    const next = blocks.map((b) => (b.id === blockId ? { ...b, open: nextOpen } : b));
-    if (isAdmin) {
-      commitBlocks(next);
-    } else {
-      setBlocks(next);
-    }
-  }
+  const setToggleOpenState = useCallback(
+    (blockId: string, nextOpen: boolean) => {
+      const next = blocksRef.current.map((b) =>
+        b.id === blockId ? { ...b, open: nextOpen } : b
+      );
+      if (isAdmin) {
+        commitBlocks(next);
+      } else {
+        setBlocks(next);
+      }
+    },
+    [isAdmin, commitBlocks]
+  );
 
   function setAllTogglesOpen(nextOpen: boolean) {
-    const next = blocks.map((b) =>
+    const next = blocksRef.current.map((b) =>
       b.type === "toggle" ? { ...b, open: nextOpen } : b
     );
     if (isAdmin) {
@@ -732,118 +963,220 @@ export function BlockEditor({
     }
   }
 
-  function applySmartTableLayout(block: EditorBlock, preset: SmartTablePreset) {
-    updateBlock(block.id, computeSmartTablePatch(block, preset));
-    setAutoLayoutBlockId(null);
-    const label =
-      preset === "autoFit"
-        ? "Tabel dirapikan otomatis sesuai panjang konten."
-        : preset === "equal"
-          ? "Lebar semua kolom dibagi sama rata (100%)."
-          : "Tabel diubah ke Mode Padat / Kompak.";
-    onNotify?.(label);
-  }
+  const applySmartTableLayout = useCallback(
+    (block: EditorBlock, preset: SmartTablePreset) => {
+      updateBlock(block.id, computeSmartTablePatch(block, preset));
+      setAutoLayoutBlockId(null);
+      const label =
+        preset === "autoFit"
+          ? "Tabel dirapikan otomatis sesuai panjang konten."
+          : preset === "equal"
+            ? "Lebar semua kolom dibagi sama rata (100%)."
+            : "Tabel diubah ke Mode Padat / Kompak.";
+      onNotifyRef.current?.(label);
+    },
+    [updateBlock]
+  );
 
-  function reorderBlockByIds(dragId: string, dropId: string) {
-    if (dragId === dropId) return;
-    const fromIdx = blocks.findIndex((b) => b.id === dragId);
-    const toIdx = blocks.findIndex((b) => b.id === dropId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    const next = [...blocks];
-    const [moved] = next.splice(fromIdx, 1);
-    if (!moved) return;
-    next.splice(toIdx, 0, moved);
-    commitBlocks(next);
-  }
+  const reorderBlockByIds = useCallback(
+    (dragId: string, dropId: string) => {
+      if (dragId === dropId) return;
+      const current = blocksRef.current;
+      const fromIdx = current.findIndex((b) => b.id === dragId);
+      const toIdx = current.findIndex((b) => b.id === dropId);
+      if (fromIdx === -1 || toIdx === -1) return;
+      const next = [...current];
+      const [moved] = next.splice(fromIdx, 1);
+      if (!moved) return;
+      next.splice(toIdx, 0, moved);
+      commitBlocks(next);
+    },
+    [commitBlocks]
+  );
 
-  function moveBlock(index: number, direction: "up" | "down") {
-    const targetIdx = direction === "up" ? index - 1 : index + 1;
-    if (targetIdx < 0 || targetIdx >= blocks.length) return;
-    const next = [...blocks];
-    const [moved] = next.splice(index, 1);
-    if (!moved) return;
-    next.splice(targetIdx, 0, moved);
-    commitBlocks(next);
-  }
+  const moveBlock = useCallback(
+    (index: number, direction: "up" | "down") => {
+      const current = blocksRef.current;
+      const targetIdx = direction === "up" ? index - 1 : index + 1;
+      if (targetIdx < 0 || targetIdx >= current.length) return;
+      const next = [...current];
+      const [moved] = next.splice(index, 1);
+      if (!moved) return;
+      next.splice(targetIdx, 0, moved);
+      commitBlocks(next);
+    },
+    [commitBlocks]
+  );
 
-  function duplicateBlock(index: number) {
-    const source = blocks[index];
-    if (!source) return;
-    const copy = duplicateBlockWithFreshIds(source);
-    commitBlocks([...blocks.slice(0, index + 1), copy, ...blocks.slice(index + 1)]);
-  }
+  const duplicateBlock = useCallback(
+    (index: number) => {
+      const current = blocksRef.current;
+      const source = current[index];
+      if (!source) return;
+      const copy = duplicateBlockWithFreshIds(source);
+      commitBlocks([...current.slice(0, index + 1), copy, ...current.slice(index + 1)]);
+    },
+    [commitBlocks]
+  );
 
-  function deleteBlock(index: number) {
-    const removed = blocks[index];
-    const next = blocks.filter((_, i) => i !== index);
-    commitBlocks(next);
-    if (removed && editingBlockId === removed.id) {
-      setEditingBlockId(next[Math.max(0, index - 1)]?.id ?? null);
-    }
-    setSelectionToolbar((prev) =>
-      prev.open
-        ? { ...prev, open: false, colorMenuOpen: false, linkInputOpen: false }
-        : prev
-    );
-  }
-
-  function handleTextareaSelect(blockId: string, el: HTMLTextAreaElement) {
-    const caret = el.selectionStart;
-    if (caret !== el.selectionEnd) {
-      if (mentionMenu.open) setMentionMenu((prev) => ({ ...prev, open: false }));
-    } else {
-      const match = /\[\[([^[\]\n]*)$/.exec(el.value.slice(0, caret));
-      if (match) {
-        setMentionMenu({
-          open: true,
-          blockId,
-          query: match[1] ?? "",
-          triggerStart: match.index,
-          cursorEnd: caret,
-          selectedIndex: 0,
-        });
-      } else if (mentionMenu.open) {
-        setMentionMenu((prev) => ({ ...prev, open: false }));
+  const deleteBlock = useCallback(
+    (index: number) => {
+      const current = blocksRef.current;
+      const removed = current[index];
+      const next = current.filter((_, i) => i !== index);
+      commitBlocks(next);
+      if (removed && editingBlockIdRef.current === removed.id) {
+        setEditingBlockId(next[Math.max(0, index - 1)]?.id ?? null);
       }
-    }
-
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    if (start === end || !containerRef.current) {
       setSelectionToolbar((prev) =>
         prev.open
           ? { ...prev, open: false, colorMenuOpen: false, linkInputOpen: false }
           : prev
       );
-      return;
-    }
-    const cRect = containerRef.current.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    setSelectionToolbar({
-      open: true,
-      blockId,
-      start,
-      end,
-      top: Math.max(0, elRect.top - cRect.top - 44),
-      left: Math.max(
-        0,
-        Math.min(elRect.left - cRect.left, Math.max(0, cRect.width - 300))
-      ),
-      colorMenuOpen: false,
-      linkInputOpen: false,
-      linkUrl: "",
-    });
-  }
+    },
+    [commitBlocks]
+  );
 
-  function insertWikiMention(targetPage: WorkspacePage) {
-    const targetBlock = blocks.find((b) => b.id === mentionMenu.blockId);
-    if (!targetBlock) return;
-    const text = targetBlock.text ?? "";
-    const mentionMarkup = `[[${targetPage.id}|${targetPage.title}]]`;
-    const updated = `${text.slice(0, mentionMenu.triggerStart)}${mentionMarkup}${text.slice(mentionMenu.cursorEnd)}`;
-    updateBlock(targetBlock.id, { text: updated });
-    setMentionMenu((prev) => ({ ...prev, open: false, query: "" }));
-  }
+  const handleTextareaSelect = useCallback(
+    (blockId: string, el: HTMLTextAreaElement) => {
+      const caret = el.selectionStart;
+      if (caret !== el.selectionEnd) {
+        setMentionMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+      } else {
+        const match = /\[\[([^[\]\n]*)$/.exec(el.value.slice(0, caret));
+        if (match) {
+          setMentionMenu({
+            open: true,
+            blockId,
+            query: match[1] ?? "",
+            triggerStart: match.index,
+            cursorEnd: caret,
+            selectedIndex: 0,
+          });
+        } else {
+          setMentionMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+        }
+      }
+
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      if (start === end || !containerRef.current) {
+        setSelectionToolbar((prev) =>
+          prev.open
+            ? { ...prev, open: false, colorMenuOpen: false, linkInputOpen: false }
+            : prev
+        );
+        return;
+      }
+      const cRect = containerRef.current.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      setSelectionToolbar({
+        open: true,
+        blockId,
+        start,
+        end,
+        top: Math.max(0, elRect.top - cRect.top - 44),
+        left: Math.max(
+          0,
+          Math.min(elRect.left - cRect.left, Math.max(0, cRect.width - 300))
+        ),
+        colorMenuOpen: false,
+        linkInputOpen: false,
+        linkUrl: "",
+      });
+    },
+    []
+  );
+
+  const insertWikiMention = useCallback(
+    (targetPage: WorkspacePage) => {
+      const menu = mentionMenuRef.current;
+      const targetBlock = blocksRef.current.find((b) => b.id === menu.blockId);
+      if (!targetBlock) return;
+      const text = targetBlock.text ?? "";
+      const mentionMarkup = `[[${targetPage.id}|${targetPage.title}]]`;
+      const updated = `${text.slice(0, menu.triggerStart)}${mentionMarkup}${text.slice(menu.cursorEnd)}`;
+      updateBlock(targetBlock.id, { text: updated });
+      setMentionMenu((prev) => ({ ...prev, open: false, query: "" }));
+    },
+    [updateBlock]
+  );
+
+  const handleDragOverBlock = useCallback((blockId: string) => {
+    setDragOverBlockId((prev) => (prev === blockId ? prev : blockId));
+  }, []);
+
+  const handleDragLeaveBlock = useCallback((blockId: string) => {
+    setDragOverBlockId((prev) => (prev === blockId ? null : prev));
+  }, []);
+
+  const handleDropBlock = useCallback(
+    (dragId: string, dropId: string) => {
+      setDragOverBlockId(null);
+      reorderBlockByIds(dragId, dropId);
+    },
+    [reorderBlockByIds]
+  );
+
+  const handleDragEndBlock = useCallback(() => {
+    setDragOverBlockId(null);
+  }, []);
+
+  const handleToggleInsertMenu = useCallback((blockId: string) => {
+    setAutoLayoutBlockId(null);
+    setInsertMenuBlockId((prev) => (prev === blockId ? null : blockId));
+  }, []);
+
+  const handleCloseInsertMenu = useCallback(() => {
+    setInsertMenuBlockId(null);
+  }, []);
+
+  const handleToggleAutoLayout = useCallback((blockId: string) => {
+    setInsertMenuBlockId(null);
+    setAutoLayoutBlockId((prev) => (prev === blockId ? null : blockId));
+  }, []);
+
+  const handleCloseAutoLayout = useCallback(() => {
+    setAutoLayoutBlockId(null);
+  }, []);
+
+  const handleFlushPending = useCallback(() => {
+    if (pendingCommitBlocksRef.current) {
+      flushCommitToParent(pendingCommitBlocksRef.current);
+    }
+  }, [flushCommitToParent]);
+
+  const handleCloseSelectionToolbar = useCallback(() => {
+    setSelectionToolbar((prev) =>
+      prev.open
+        ? { ...prev, open: false, colorMenuOpen: false, linkInputOpen: false }
+        : prev
+    );
+  }, []);
+
+  const handleAddPhotosFromDrive = useCallback(
+    (blockId: string, remainingSlots: number) => {
+      replaceImageItemRef.current = null;
+      insertAfterBlockIdRef.current = null;
+      appendImagesTargetRef.current = { blockId, maxAdd: remainingSlots };
+      openFilePicker("image", null);
+    },
+    [openFilePicker]
+  );
+
+  const handleReplacePhotoFromDrive = useCallback(
+    (blockId: string, itemId: string) => {
+      appendImagesTargetRef.current = null;
+      insertAfterBlockIdRef.current = null;
+      replaceImageItemRef.current = { blockId, itemId };
+      openFilePicker("image", blockId);
+    },
+    [openFilePicker]
+  );
+
+  const handleOpenAiPasteForBlock = useCallback((afterBlockId: string) => {
+    onOpenAiPasteRef.current?.(afterBlockId);
+  }, []);
 
   function applySelectionWrap(prefix: string, suffix: string) {
     const target = blocks.find((b) => b.id === selectionToolbar.blockId);
@@ -1026,144 +1359,58 @@ export function BlockEditor({
 
           {blocks.map((block, index) => {
             const isEditing = isAdmin && editingBlockId === block.id;
-            const isHeading =
-              block.type === "heading1" ||
-              block.type === "heading2" ||
-              block.type === "heading3";
+            const rowMentionActive =
+              mentionMenu.open && mentionMenu.blockId === block.id;
 
             return (
-              <div
+              <BlockRow
                 key={block.id}
-                data-block-id={block.id}
-                data-heading-block={isHeading ? "true" : undefined}
-                draggable={isAdmin && block.type === "image"}
-                onDragStart={(e) => {
-                  if (!isAdmin || block.type !== "image") return;
-                  e.dataTransfer.setData("application/x-shanz-block-id", block.id);
-                  e.dataTransfer.effectAllowed = "move";
-                }}
-                onDragOver={(e) => {
-                  if (
-                    isAdmin &&
-                    e.dataTransfer.types.includes("application/x-shanz-block-id")
-                  ) {
-                    e.preventDefault();
-                    setDragOverBlockId(block.id);
-                  }
-                }}
-                onDragLeave={() => {
-                  if (dragOverBlockId === block.id) setDragOverBlockId(null);
-                }}
-                onDrop={(e) => {
-                  const draggedId = e.dataTransfer.getData(
-                    "application/x-shanz-block-id"
-                  );
-                  if (!draggedId) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setDragOverBlockId(null);
-                  reorderBlockByIds(draggedId, block.id);
-                }}
-                onDragEnd={() => setDragOverBlockId(null)}
-                className={`group/block relative scroll-mt-16 rounded-[6px] transition-colors ${
-                  dragOverBlockId === block.id
-                    ? "ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-canvas)]"
-                    : ""
-                }`}
-              >
-                {isAdmin && (
-                  <BlockToolbar
-                    block={block}
-                    index={index}
-                    totalBlocks={blocks.length}
-                    isEditing={isEditing}
-                    insertMenuOpen={insertMenuBlockId === block.id}
-                    autoLayoutOpen={autoLayoutBlockId === block.id}
-                    menuRef={insertMenuRef}
-                    onToggleAutoLayout={() => {
-                      setInsertMenuBlockId(null);
-                      setAutoLayoutBlockId((prev) =>
-                        prev === block.id ? null : block.id
-                      );
-                    }}
-                    onCloseAutoLayout={() => setAutoLayoutBlockId(null)}
-                    onApplySmartTableLayout={(preset) =>
-                      applySmartTableLayout(block, preset)
-                    }
-                    onToggleInsertMenu={() => {
-                      setAutoLayoutBlockId(null);
-                      setInsertMenuBlockId((prev) =>
-                        prev === block.id ? null : block.id
-                      );
-                    }}
-                    onCloseInsertMenu={() => setInsertMenuBlockId(null)}
-                    onMoveBlock={(dir) => moveBlock(index, dir)}
-                    onDuplicateBlock={() => duplicateBlock(index)}
-                    onDeleteBlock={() => deleteBlock(index)}
-                    onInsertBlockFromCatalog={(actionId) =>
-                      insertBlockFromCatalog(actionId, block.id)
-                    }
-                    onOpenAiPaste={
-                      onOpenAiPaste ? () => onOpenAiPaste(block.id) : undefined
-                    }
-                  />
-                )}
-
-                <BlockRenderer
-                  block={block}
-                  index={index}
-                  blocks={blocks}
-                  allPages={allPages}
-                  isAdmin={isAdmin}
-                  isEditing={isEditing}
-                  labStepNumber={labStepNumberById.get(block.id)}
-                  toolbarRef={toolbarRef}
-                  mentionMenu={mentionMenu}
-                  mentionCandidates={mentionCandidates}
-                  onSetEditingBlockId={setEditingBlockId}
-                  onUpdateBlock={updateBlock}
-                  onCommitBlocks={commitBlocks}
-                  onFlushPending={() => {
-                    if (pendingCommitBlocksRef.current) {
-                      flushCommitToParent(pendingCommitBlocksRef.current);
-                    }
-                  }}
-                  onDeleteBlock={deleteBlock}
-                  onSetToggleOpenState={setToggleOpenState}
-                  onSelectPageById={onSelectPageById}
-                  onTextareaSelect={handleTextareaSelect}
-                  onCloseSelectionToolbar={() =>
-                    setSelectionToolbar((prev) =>
-                      prev.open
-                        ? {
-                            ...prev,
-                            open: false,
-                            colorMenuOpen: false,
-                            linkInputOpen: false,
-                          }
-                        : prev
-                    )
-                  }
-                  onSetMentionMenu={setMentionMenu}
-                  onInsertWikiMention={insertWikiMention}
-                  onOpenFilePicker={openFilePicker}
-                  onAddPhotosFromDrive={(blockId, remainingSlots) => {
-                    replaceImageItemRef.current = null;
-                    insertAfterBlockIdRef.current = null;
-                    appendImagesTargetRef.current = {
-                      blockId,
-                      maxAdd: remainingSlots,
-                    };
-                    openFilePicker("image", null);
-                  }}
-                  onReplacePhotoFromDrive={(blockId, itemId) => {
-                    appendImagesTargetRef.current = null;
-                    insertAfterBlockIdRef.current = null;
-                    replaceImageItemRef.current = { blockId, itemId };
-                    openFilePicker("image", blockId);
-                  }}
-                />
-              </div>
+                block={block}
+                index={index}
+                totalBlocks={blocks.length}
+                blocks={blocks}
+                allPages={allPages}
+                isAdmin={isAdmin}
+                isEditing={isEditing}
+                isDragOver={dragOverBlockId === block.id}
+                labStepNumber={labStepNumberById.get(block.id)}
+                insertMenuOpen={insertMenuBlockId === block.id}
+                autoLayoutOpen={autoLayoutBlockId === block.id}
+                hasAiPaste={Boolean(onOpenAiPaste)}
+                menuRef={insertMenuRef}
+                toolbarRef={toolbarRef}
+                mentionMenu={rowMentionActive ? mentionMenu : CLOSED_MENTION_MENU}
+                mentionCandidates={
+                  rowMentionActive ? mentionCandidates : EMPTY_MENTION_CANDIDATES
+                }
+                onDragOverBlock={handleDragOverBlock}
+                onDragLeaveBlock={handleDragLeaveBlock}
+                onDropBlock={handleDropBlock}
+                onDragEndBlock={handleDragEndBlock}
+                onToggleInsertMenu={handleToggleInsertMenu}
+                onCloseInsertMenu={handleCloseInsertMenu}
+                onToggleAutoLayout={handleToggleAutoLayout}
+                onCloseAutoLayout={handleCloseAutoLayout}
+                onApplySmartTableLayout={applySmartTableLayout}
+                onMoveBlock={moveBlock}
+                onDuplicateBlock={duplicateBlock}
+                onDeleteBlock={deleteBlock}
+                onInsertBlockFromCatalog={insertBlockFromCatalog}
+                onOpenAiPasteForBlock={handleOpenAiPasteForBlock}
+                onSetEditingBlockId={setEditingBlockId}
+                onUpdateBlock={updateBlock}
+                onCommitBlocks={commitBlocks}
+                onFlushPending={handleFlushPending}
+                onSetToggleOpenState={setToggleOpenState}
+                onSelectPageById={onSelectPageById}
+                onTextareaSelect={handleTextareaSelect}
+                onCloseSelectionToolbar={handleCloseSelectionToolbar}
+                onSetMentionMenu={setMentionMenu}
+                onInsertWikiMention={insertWikiMention}
+                onOpenFilePicker={openFilePicker}
+                onAddPhotosFromDrive={handleAddPhotosFromDrive}
+                onReplacePhotoFromDrive={handleReplacePhotoFromDrive}
+              />
             );
           })}
         </div>

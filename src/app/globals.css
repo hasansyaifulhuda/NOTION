@@ -519,4 +519,12 @@
     color: #111111 !important;
     text-decoration: underline !important;
   }
+
+  body.pkl-printing main {
+    display: none !important;
+  }
+
+  body.pkl-printing .pkl-print-only {
+    display: block !important;
+  }
 }

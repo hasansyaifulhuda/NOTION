@@ -1,8 +1,8 @@
-name: Supabase Keep-Alive (Every 5 Days)
+name: Supabase Keep-Alive & Auto Drive Backup
 
 on:
   schedule:
-    # Run every 5 days at 02:00 UTC to keep Supabase Free Tier active.
+    # Run every 5 days at 02:00 UTC to keep Supabase Free Tier active & create weekly gzipped Drive backup.
     - cron: "0 2 */5 * *"
   workflow_dispatch:
 
@@ -10,30 +10,31 @@ permissions:
   contents: read
 
 jobs:
-  keepalive:
+  keepalive-and-backup:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Ping Supabase REST API
+      - name: Trigger CloudNote Keepalive & Weekly Backup
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          CLOUDNOTE_URL: ${{ secrets.CLOUDNOTE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           set -euo pipefail
-          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_ANON_KEY}" ]; then
-            echo "Missing SUPABASE_URL or SUPABASE_ANON_KEY repository secret." >&2
+          TARGET_URL="${CLOUDNOTE_URL:-https://shanz.my.id}"
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "Missing CRON_SECRET repository secret." >&2
             exit 1
           fi
 
-          HTTP_CODE=$(curl -sS -o /tmp/supabase_keepalive.txt -w "%{http_code}" \
-            -X GET "${SUPABASE_URL%/}/rest/v1/pages?select=id&limit=1" \
-            -H "apikey: ${SUPABASE_ANON_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+          HTTP_CODE=$(curl -sS -o /tmp/cron_backup_res.json -w "%{http_code}" \
+            -X GET "${TARGET_URL%/}/api/cron/keepalive-backup" \
+            -H "Authorization: Bearer ${CRON_SECRET}")
 
           if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
-            echo "Supabase keep-alive failed (HTTP ${HTTP_CODE}):" >&2
-            cat /tmp/supabase_keepalive.txt >&2
+            echo "Keepalive/backup failed (HTTP ${HTTP_CODE}):" >&2
+            cat /tmp/cron_backup_res.json >&2
             exit 1
           fi
 
-          echo "Supabase keep-alive succeeded (HTTP ${HTTP_CODE}) at $(date -u +"%Y-%m-%dT%H:%M:%SZ")."
+          echo "Keepalive & auto-backup completed (HTTP ${HTTP_CODE}) at $(date -u +"%Y-%m-%dT%H:%M:%SZ"):"
+          cat /tmp/cron_backup_res.json

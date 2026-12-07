@@ -5,7 +5,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 export const ADMIN_SESSION_COOKIE = "cloudnote_admin_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const REFRESH_LEEWAY_MS = 120_000;
-const RATE_LIMIT_MAX_ENTRIES = 500;
+const FALLBACK_RL_MAX_ENTRIES = 200;
 
 export interface AdminCookieSession {
   sub: string;
@@ -26,7 +26,7 @@ interface LoginRateEntry {
 
 const globalStore = globalThis as typeof globalThis & {
   __cloudnoteDevSessionSecret?: string;
-  __cloudnoteLoginRl?: Map<string, LoginRateEntry>;
+  __cloudnoteFallbackRl?: Map<string, LoginRateEntry>;
 };
 
 function getSessionSecretKey(): Buffer | null {
@@ -183,59 +183,107 @@ export function isSameOriginRequest(request: Request): boolean {
   return fetchSite === "same-origin" || fetchSite === "none";
 }
 
-export function getClientRateLimitKey(request: Request, email: string): string {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  const ip =
-    forwardedFor?.split(",")[0]?.trim() ||
+export function getClientRateLimitKey(request: Request, scope: string): string {
+  const realIp =
+    request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ||
     request.headers.get("x-real-ip")?.trim() ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     "unknown";
-  return `${ip}::${email.trim().toLowerCase()}`;
+  const safeIp = realIp.replace(/[^a-zA-Z0-9.:_-]/g, "").slice(0, 64) || "unknown";
+  const safeScope = scope.trim().toLowerCase().slice(0, 128);
+  return `${safeIp}::${safeScope}`;
 }
 
-function getRateLimitMap(): Map<string, LoginRateEntry> {
-  if (!globalStore.__cloudnoteLoginRl) {
-    globalStore.__cloudnoteLoginRl = new Map<string, LoginRateEntry>();
+function getRateLimitClient(): SupabaseClient | null {
+  const { url, anonKey } = getServerSupabaseConfig();
+  if (!url || !anonKey) return null;
+  return createServerServiceClient() ?? createServerSupabaseClient();
+}
+
+function getFallbackRateMap(): Map<string, LoginRateEntry> {
+  if (!globalStore.__cloudnoteFallbackRl) {
+    globalStore.__cloudnoteFallbackRl = new Map<string, LoginRateEntry>();
   }
-  return globalStore.__cloudnoteLoginRl;
+  return globalStore.__cloudnoteFallbackRl;
 }
 
-export function checkServerLoginRateLimit(key: string): number {
-  const map = getRateLimitMap();
-  const entry = map.get(key);
+export async function checkServerLoginRateLimit(key: string): Promise<number> {
+  const client = getRateLimitClient();
+  if (client) {
+    try {
+      const { data, error } = await client.rpc("check_rate_limit", {
+        target_key: key,
+      });
+      if (!error && typeof data === "number") {
+        return Math.max(0, data);
+      }
+    } catch {
+      // Fall back below if persistent RPC is unavailable.
+    }
+  }
+  const entry = getFallbackRateMap().get(key);
   if (!entry) return 0;
   const remaining = entry.lockedUntil - Date.now();
   return remaining > 0 ? Math.ceil(remaining / 1000) : 0;
 }
 
-export function recordServerLoginFailure(key: string): {
+export async function recordServerLoginFailure(key: string): Promise<{
   failures: number;
   cooldownSec: number;
-} {
-  const map = getRateLimitMap();
-  const now = Date.now();
-  if (map.size >= RATE_LIMIT_MAX_ENTRIES) {
-    for (const [k, v] of map.entries()) {
-      if (now - v.lastSeen > 10 * 60_000) {
-        map.delete(k);
+}> {
+  const client = getRateLimitClient();
+  if (client) {
+    try {
+      const { data, error } = await client.rpc("record_rate_limit_failure", {
+        target_key: key,
+      });
+      if (!error && Array.isArray(data) && data[0]) {
+        const row = data[0] as { failures?: number; cooldown_sec?: number };
+        return {
+          failures: Number(row.failures ?? 1),
+          cooldownSec: Number(row.cooldown_sec ?? 0),
+        };
       }
+    } catch {
+      // Fall back below if persistent RPC is unavailable.
     }
   }
 
+  const map = getFallbackRateMap();
+  const now = Date.now();
+  if (map.size >= FALLBACK_RL_MAX_ENTRIES) {
+    for (const [k, v] of map.entries()) {
+      if (now - v.lastSeen > 10 * 60_000) map.delete(k);
+    }
+  }
   const prev = map.get(key);
   const failures = (prev && now - prev.lastSeen < 15 * 60_000 ? prev.failures : 0) + 1;
-  const cooldownMs =
-    failures >= 5 ? 60_000 : failures === 4 ? 15_000 : failures === 3 ? 5_000 : 0;
+  const cooldownSec =
+    failures >= 5
+      ? 60 * Math.min(15, 2 ** (failures - 5))
+      : failures === 4
+        ? 15
+        : failures === 3
+          ? 5
+          : 0;
   map.set(key, {
     failures,
-    lockedUntil: cooldownMs > 0 ? now + cooldownMs : 0,
+    lockedUntil: cooldownSec > 0 ? now + cooldownSec * 1000 : 0,
     lastSeen: now,
   });
-
-  return { failures, cooldownSec: Math.ceil(cooldownMs / 1000) };
+  return { failures, cooldownSec };
 }
 
-export function clearServerLoginRateLimit(key: string): void {
-  getRateLimitMap().delete(key);
+export async function clearServerLoginRateLimit(key: string): Promise<void> {
+  getFallbackRateMap().delete(key);
+  const client = getRateLimitClient();
+  if (client) {
+    try {
+      await client.rpc("clear_rate_limit", { target_key: key });
+    } catch {
+      // Ignore cleanup failures.
+    }
+  }
 }
 
 export function getServerSupabaseConfig(): {

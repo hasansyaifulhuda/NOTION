@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Check,
   Clock,
+  CloudUpload,
   Folder,
   Globe,
   Lock,
@@ -39,6 +40,7 @@ interface HomeDirectoryViewProps {
   onOpenIconPicker: (folder: WorkspacePage) => void;
   onTogglePublish: (folder: WorkspacePage) => void;
   onMoveToTrash: (folder: WorkspacePage) => void;
+  onOpenBackup?: () => void;
 }
 
 function formatEditedTime(iso: string): string {
@@ -230,6 +232,7 @@ const FolderRow = memo(function FolderRow({
   onOpenIconPicker: (folder: WorkspacePage) => void;
   onTogglePublish: (folder: WorkspacePage) => void;
   onMoveToTrash: (folder: WorkspacePage) => void;
+  onOpenBackup?: () => void;
 }) {
   return (
     <li className="group relative [&:has([aria-expanded='true'])]:z-30">
@@ -300,6 +303,7 @@ export const HomeDirectoryView = memo(function HomeDirectoryView({
   onOpenIconPicker,
   onTogglePublish,
   onMoveToTrash,
+  onOpenBackup,
 }: HomeDirectoryViewProps) {
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -387,14 +391,26 @@ export const HomeDirectoryView = memo(function HomeDirectoryView({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setCreatingFolder(true)}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-          >
-            <Plus className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-            <span>New Folder</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onOpenBackup && (
+              <button
+                type="button"
+                onClick={onOpenBackup}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <CloudUpload className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Backup Drive</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCreatingFolder(true)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Plus className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+              <span>New Folder</span>
+            </button>
+          </div>
         </div>
       )}
 

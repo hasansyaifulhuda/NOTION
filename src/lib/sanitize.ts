@@ -4,8 +4,21 @@ const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{3,8}$/;
 const DRIVE_FILE_ID_REGEX = /^[a-zA-Z0-9_-]{4,160}$/;
+const LOCAL_MEDIA_URL_REGEX = /^local-media:\/\/[a-zA-Z0-9_-]{8,128}$/;
 const CONTROL_CHAR_REGEX = /[\u0000-\u001f\u007f]/;
 const LOCAL_SVG_FRAGMENT_REGEX = /^#[A-Za-z_][A-Za-z0-9_.:-]*$/;
+const MAX_TABLE_ROWS = 120;
+const MAX_TABLE_COLS = 20;
+const MAX_TABLE_CELL_LEN = 4000;
+const MAX_MIKROTIK_PARAMS = 80;
+const MAX_MIKROTIK_FIELD_LEN = 500;
+const MAX_MIKROTIK_CLI_LEN = 20000;
+const MAX_EDITOR_BLOCKS = 500;
+
+function capText(raw: unknown, maxLen: number, fallback = ""): string {
+  if (typeof raw !== "string") return fallback;
+  return raw.length > maxLen ? raw.slice(0, maxLen) : raw;
+}
 const FORBIDDEN_SVG_TAGS = new Set([
   "script",
   "foreignobject",
@@ -90,6 +103,10 @@ export function normalizeAndSanitizeUrl(raw: string): string | null {
 export function sanitizeImageUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) return null;
+
+  if (LOCAL_MEDIA_URL_REGEX.test(trimmed)) {
+    return trimmed;
+  }
 
   // Allow safe root-relative static assets (e.g. /showcase/ratio-square.svg).
   if (
@@ -469,15 +486,24 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
   if (block.type === "table") {
     if (Array.isArray(block.rows)) {
       block.rows = block.rows
+        .slice(0, MAX_TABLE_ROWS)
         .filter((r) => Array.isArray(r))
-        .map((r) => r.map((cell) => (typeof cell === "string" ? cell : String(cell ?? ""))));
+        .map((r) =>
+          r
+            .slice(0, MAX_TABLE_COLS)
+            .map((cell) =>
+              capText(typeof cell === "string" ? cell : String(cell ?? ""), MAX_TABLE_CELL_LEN)
+            )
+        );
     } else {
       block.rows = [["Kolom 1", "Kolom 2"], ["", ""]];
     }
     if (Array.isArray(block.colWidths)) {
-      block.colWidths = block.colWidths.map((w) =>
-        typeof w === "number" && Number.isFinite(w) && w > 0 ? Math.round(w) : 160
-      );
+      block.colWidths = block.colWidths
+        .slice(0, MAX_TABLE_COLS)
+        .map((w) =>
+          typeof w === "number" && Number.isFinite(w) && w > 0 ? Math.round(w) : 160
+        );
     }
     block.customHeight =
       typeof block.customHeight === "number" &&
@@ -500,13 +526,22 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
   if (block.type === "ipTable") {
     if (Array.isArray(block.rows)) {
       block.rows = block.rows
+        .slice(0, MAX_TABLE_ROWS)
         .filter((r) => Array.isArray(r))
-        .map((r) => r.map((cell) => (typeof cell === "string" ? cell : String(cell ?? ""))));
+        .map((r) =>
+          r
+            .slice(0, MAX_TABLE_COLS)
+            .map((cell) =>
+              capText(typeof cell === "string" ? cell : String(cell ?? ""), MAX_TABLE_CELL_LEN)
+            )
+        );
     }
     if (Array.isArray(block.colWidths)) {
-      block.colWidths = block.colWidths.map((w) =>
-        typeof w === "number" && Number.isFinite(w) && w > 0 ? Math.round(w) : 140
-      );
+      block.colWidths = block.colWidths
+        .slice(0, MAX_TABLE_COLS)
+        .map((w) =>
+          typeof w === "number" && Number.isFinite(w) && w > 0 ? Math.round(w) : 140
+        );
     }
     block.ipTableMode =
       block.ipTableMode === "ipv6" || block.ipTableMode === "dual"
@@ -602,21 +637,22 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
         : {};
     const rawParams = Array.isArray(rawMk.params) ? rawMk.params : [];
     block.mikrotikData = {
-      title: typeof rawMk.title === "string" ? rawMk.title : "",
-      winboxPath: typeof rawMk.winboxPath === "string" ? rawMk.winboxPath : "",
+      title: capText(rawMk.title, MAX_MIKROTIK_FIELD_LEN),
+      winboxPath: capText(rawMk.winboxPath, MAX_MIKROTIK_FIELD_LEN),
       params: rawParams
+        .slice(0, MAX_MIKROTIK_PARAMS)
         .filter((row) => row && typeof row === "object")
         .map((row) => {
           const rec = row as Record<string, unknown>;
-          const rawTab = typeof rec.tab === "string" ? rec.tab.trim() : "";
+          const rawTab = capText(rec.tab, MAX_MIKROTIK_FIELD_LEN).trim();
           return {
             id: typeof rec.id === "string" && rec.id ? rec.id : crypto.randomUUID(),
-            field: typeof rec.field === "string" ? rec.field : "",
-            value: typeof rec.value === "string" ? rec.value : "",
+            field: capText(rec.field, MAX_MIKROTIK_FIELD_LEN),
+            value: capText(rec.value, MAX_MIKROTIK_FIELD_LEN),
             ...(rawTab ? { tab: rawTab } : {}),
           };
         }),
-      cliCommand: typeof rawMk.cliCommand === "string" ? rawMk.cliCommand : "",
+      cliCommand: capText(rawMk.cliCommand, MAX_MIKROTIK_CLI_LEN),
     };
   }
   if (block.type === "bookmark") {
@@ -633,6 +669,13 @@ export function sanitizeEditorBlock(raw: unknown): EditorBlock | null {
   return block;
 }
 
+export function sanitizeEditorBlocksArray(raw: unknown[]): EditorBlock[] {
+  return raw
+    .slice(0, MAX_EDITOR_BLOCKS)
+    .map(sanitizeEditorBlock)
+    .filter((item): item is EditorBlock => item !== null);
+}
+
 export function sanitizeTiptapDocument(value: unknown): TiptapDocument {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { type: "doc", content: [], blocks: [] };
@@ -644,9 +687,7 @@ export function sanitizeTiptapDocument(value: unknown): TiptapDocument {
   }
 
   const sanitizedBlocks = Array.isArray(doc.blocks)
-    ? doc.blocks
-        .map(sanitizeEditorBlock)
-        .filter((item): item is EditorBlock => item !== null)
+    ? sanitizeEditorBlocksArray(doc.blocks)
     : undefined;
 
   const content = Array.isArray(doc.content)

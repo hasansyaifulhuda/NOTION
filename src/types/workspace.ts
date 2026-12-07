@@ -22,6 +22,7 @@ export interface FolderContentSection {
 }
 
 export interface PageMeta {
+  schema_version?: number;
   view_mode?: SubpageViewMode;
   kanban_status?: KanbanStatus;
   difficulty?: DifficultyLevel;
@@ -223,6 +224,7 @@ export interface WorkspacePage {
   updated_at: string;
   /** Local-only hydration flag (false when fetched as lightweight metadata summary). Never sent to Supabase. */
   content_loaded?: boolean;
+  schemaVersion?: number;
 }
 
 export interface DevicePreference {
@@ -266,7 +268,9 @@ export interface PageVersionSnapshot {
 
 export interface BackupSnapshot {
   version: 1;
+  schemaVersion?: number;
   exported_at: string;
+  exportedAt?: string;
   workspace: "cloudnote" | "shanz-workspace";
   export_scope?: ExportScope;
   root_title?: string;
@@ -274,4 +278,17 @@ export interface BackupSnapshot {
   pages: WorkspacePage[];
   page_marks?: PageMark[];
   preferences?: DevicePreference[];
+}
+
+export interface MediaOutboxEntry {
+  id: string;
+  pageId: string;
+  blockId: string;
+  blob: Blob;
+  fileName: string;
+  mimeType: string;
+  folderId?: string;
+  makePublic: boolean;
+  retryCount: number;
+  createdAt: string;
 }

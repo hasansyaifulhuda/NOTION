@@ -340,6 +340,19 @@ export async function POST(request: Request) {
       { target_slug: slug || null, target_id: pageId || null }
     );
 
+    if (metaErr) {
+      const rpcMissing =
+        metaErr.code === "PGRST202" ||
+        metaErr.code === "42883" ||
+        metaErr.message.toLowerCase().includes("lookup_pin_page_meta");
+      if (!rpcMissing) {
+        return NextResponse.json(
+          { error: "Terjadi gangguan koneksi database saat memeriksa PIN." },
+          { status: 500, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
+
     if (!metaErr && metaData) {
       const meta = metaData as RpcLookupResponse;
       if (!meta.exists || !meta.root_id) {
@@ -350,7 +363,7 @@ export async function POST(request: Request) {
       }
 
       const rlKey = getClientRateLimitKey(request, `pin:${meta.root_id}`);
-      const blockedSeconds = checkServerLoginRateLimit(rlKey);
+      const blockedSeconds = await checkServerLoginRateLimit(rlKey);
       if (blockedSeconds > 0) {
         return NextResponse.json(
           {
@@ -376,10 +389,17 @@ export async function POST(request: Request) {
         }
       );
 
-      if (!verifyErr && verifyData) {
+      if (verifyErr) {
+        return NextResponse.json(
+          { error: "Terjadi gangguan koneksi database saat memverifikasi PIN." },
+          { status: 500, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      if (verifyData) {
         const verified = verifyData as RpcVerifyResponse;
         if (verified.unlocked && verified.root_id && Array.isArray(verified.pages)) {
-          clearServerLoginRateLimit(rlKey);
+          await clearServerLoginRateLimit(rlKey);
           const sealed = sealUnlockedPinEntry(
             existingState,
             verified.root_id,
@@ -402,15 +422,15 @@ export async function POST(request: Request) {
           return response;
         }
 
-        // Only return 401/429 immediately if the hash was bcrypt ($2...); if scrypt$ was stored, let service_role try below.
+        // Only delegate to service_role if RPC reported failed match because of a legacy scrypt$ hash.
         const serviceCheck = createServerServiceClient();
         if (!serviceCheck) {
-          const fail = recordServerLoginFailure(rlKey);
+          const fail = await recordServerLoginFailure(rlKey);
           return NextResponse.json(
             {
               error:
                 fail.cooldownSec >= 60
-                  ? "PIN salah berkali-kali. Akses ditahan sementara selama 60 detik."
+                  ? `PIN salah berkali-kali. Akses ditahan sementara selama ${fail.cooldownSec} detik.`
                   : "PIN salah. Periksa kembali PIN numerik Anda.",
             },
             {
@@ -422,7 +442,13 @@ export async function POST(request: Request) {
       }
     }
   } catch {
-    // Fall back to service role below.
+    const serviceCheck = createServerServiceClient();
+    if (!serviceCheck) {
+      return NextResponse.json(
+        { error: "Gagal terhubung ke layanan database PIN." },
+        { status: 500, headers: { "Cache-Control": "no-store" } }
+      );
+    }
   }
 
   // 2. Fallback: service-role verification for legacy scrypt$ hashes.
@@ -450,7 +476,7 @@ export async function POST(request: Request) {
   }
 
   const rlKey = getClientRateLimitKey(request, `pin:${lookup.pinRoot.id}`);
-  const blockedSeconds = checkServerLoginRateLimit(rlKey);
+  const blockedSeconds = await checkServerLoginRateLimit(rlKey);
   if (blockedSeconds > 0) {
     return NextResponse.json(
       {
@@ -467,12 +493,12 @@ export async function POST(request: Request) {
   }
 
   if (!verifyNumericPin(pin, lookup.pinRoot.pin_hash)) {
-    const fail = recordServerLoginFailure(rlKey);
+    const fail = await recordServerLoginFailure(rlKey);
     return NextResponse.json(
       {
         error:
           fail.cooldownSec >= 60
-            ? "PIN salah berkali-kali. Akses ditahan sementara selama 60 detik."
+            ? `PIN salah berkali-kali. Akses ditahan sementara selama ${fail.cooldownSec} detik.`
             : "PIN salah. Periksa kembali PIN numerik Anda.",
       },
       {
@@ -482,7 +508,7 @@ export async function POST(request: Request) {
     );
   }
 
-  clearServerLoginRateLimit(rlKey);
+  await clearServerLoginRateLimit(rlKey);
   const sealed = sealUnlockedPinEntry(existingState, lookup.pinRoot.id);
   const response = NextResponse.json(
     {

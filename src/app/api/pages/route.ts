@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { isValidSlug, sanitizeTiptapDocument } from "@/lib/sanitize";
+import {
+  isValidSlug,
+  sanitizeEditorBlocksArray,
+  sanitizeTiptapDocument,
+} from "@/lib/sanitize";
 import { hashNumericPin, isValidNumericPin } from "@/lib/server/pin";
 import {
   ADMIN_SESSION_COOKIE,
@@ -92,7 +96,9 @@ function unauthorizedResponse(request: Request): NextResponse {
 }
 
 function sanitizeIncomingBlocks(blocks: unknown) {
-  return Array.isArray(blocks) ? blocks : sanitizeTiptapDocument(blocks);
+  return Array.isArray(blocks)
+    ? sanitizeEditorBlocksArray(blocks)
+    : sanitizeTiptapDocument(blocks);
 }
 
 export async function GET(request: Request) {
@@ -544,6 +550,53 @@ export async function POST(request: Request) {
         { error: "Tidak ada kolom valid untuk diperbarui." },
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
+    }
+
+    const expectedUpdatedAt =
+      typeof payload.expected_updated_at === "string"
+        ? payload.expected_updated_at.trim()
+        : typeof payload.if_updated_at === "string"
+          ? payload.if_updated_at.trim()
+          : "";
+
+    if (expectedUpdatedAt) {
+      const expectedMs = Date.parse(expectedUpdatedAt);
+      if (Number.isFinite(expectedMs)) {
+        const { data: currentRow, error: checkErr } = await ctx.supabase
+          .from("pages")
+          .select(PAGE_COLUMNS)
+          .eq("id", id)
+          .maybeSingle();
+
+        if (checkErr) {
+          return NextResponse.json(
+            { error: `Gagal memeriksa versi halaman: ${checkErr.message}` },
+            { status: 500, headers: { "Cache-Control": "no-store" } }
+          );
+        }
+
+        if (currentRow) {
+          const currentMs = Date.parse((currentRow as WorkspacePage).updated_at);
+          if (Number.isFinite(currentMs) && currentMs > expectedMs + 5) {
+            return attachRefreshedCookie(
+              NextResponse.json(
+                {
+                  error:
+                    "Konflik sinkronisasi: halaman telah diperbarui oleh perangkat lain.",
+                  conflict: true,
+                  serverPage: {
+                    ...(currentRow as WorkspacePage),
+                    content_loaded: true,
+                  },
+                },
+                { status: 409, headers: { "Cache-Control": "no-store" } }
+              ),
+              request,
+              ctx.refreshedSealedCookie
+            );
+          }
+        }
+      }
     }
 
     const { data, error } = await ctx.supabase

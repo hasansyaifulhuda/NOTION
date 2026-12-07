@@ -8,7 +8,13 @@ import {
   isLegacyMainSection,
   isPageAccessibleToRole,
 } from "@/lib/blocks";
-import { mergeRemotePageSummaries, upsertCachedPage } from "@/lib/storage/dexie";
+import {
+  countMediaOutboxItems,
+  mergeRemotePageSummaries,
+  pruneAllPageVersions,
+  savePageVersionSnapshot,
+  upsertCachedPage,
+} from "@/lib/storage/dexie";
 import {
   loadOfflinePagesSnapshot,
   saveOfflinePagesSnapshot,
@@ -18,6 +24,7 @@ import {
   fetchRemotePageContent,
   fetchRemotePageSummaries,
   isSupabaseConfigured,
+  SyncConflictError,
   updateRemotePage,
 } from "@/lib/storage/supabase";
 import type { AccessRole, WorkspacePage } from "@/types/workspace";
@@ -33,7 +40,10 @@ const CLOUD_SYNC_DEBOUNCE_MS = 700;
 export function syncUrlQuery(slug: string | null) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (slug) {
+  if (url.pathname.startsWith("/p/")) {
+    url.pathname = slug ? `/p/${encodeURIComponent(slug)}` : "/";
+    url.searchParams.delete("page");
+  } else if (slug) {
     url.searchParams.set("page", slug);
   } else {
     url.searchParams.delete("page");
@@ -78,6 +88,7 @@ export function useCloudSync({
   const [failedContentPageId, setFailedContentPageId] = useState<string | null>(
     null
   );
+  const [pendingMediaCount, setPendingMediaCount] = useState(0);
 
   const lastSyncAtRef = useRef(0);
   const inFlightContentFetchesRef = useRef<
@@ -87,6 +98,7 @@ export function useCloudSync({
   const saveTimersRef = useRef<Map<string, number>>(new Map());
   const pendingPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
   const failedPatchesRef = useRef<Map<string, PageSyncPatch>>(new Map());
+  const serverUpdatedAtRef = useRef<Map<string, string>>(new Map());
   const saveAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const retryFailedCloudSavesRef = useRef<() => Promise<void>>(() =>
     Promise.resolve()
@@ -142,6 +154,9 @@ export function useCloudSync({
             updated_at: payload.updated_at,
             content_loaded: true,
           };
+          if (hydratedPage.updated_at) {
+            serverUpdatedAtRef.current.set(hydratedPage.id, hydratedPage.updated_at);
+          }
           setPages((prev) => {
             const next = prev.map((item) =>
               item.id === pageId ? hydratedPage : item
@@ -258,6 +273,11 @@ export function useCloudSync({
         const mergedRemote = await mergeRemotePageSummaries(cleanedRemote, {
           pendingDirtyIds,
         });
+        for (const item of mergedRemote) {
+          if (!pendingDirtyIds.has(item.id) && item.updated_at) {
+            serverUpdatedAtRef.current.set(item.id, item.updated_at);
+          }
+        }
         saveOfflinePagesSnapshot(mergedRemote);
         setPages(mergedRemote);
         setIsOffline(false);
@@ -301,6 +321,10 @@ export function useCloudSync({
         setStatus("ready");
         if (!silent) {
           setSyncMessage("Sync berhasil diperbarui dari Database.");
+        }
+        if (includeDrafts) {
+          void pruneAllPageVersions(10);
+          void flushMediaOutboxRef.current();
         }
       } catch (error) {
         if (silent) return;
@@ -359,11 +383,17 @@ export function useCloudSync({
       const seq = expectedSeq ?? (pageSyncSeqRef.current.get(pageId) ?? 0);
 
       pendingCloudSavesRef.current += 1;
-      const promise = updateRemotePage(pageId, patch, controller.signal)
+      const expectedUpdatedAt =
+        serverUpdatedAtRef.current.get(pageId) ??
+        pagesRef.current.find((p) => p.id === pageId)?.updated_at;
+      const promise = updateRemotePage(pageId, patch, controller.signal, {
+        expectedUpdatedAt,
+      })
         .then((updated) => {
           if (controller.signal.aborted) return;
           if ((pageSyncSeqRef.current.get(pageId) ?? 0) !== seq) return;
           failedPatchesRef.current.delete(pageId);
+          serverUpdatedAtRef.current.set(pageId, updated.updated_at);
           void upsertCachedPage(updated, { force: true });
         })
         .catch((error) => {
@@ -371,6 +401,38 @@ export function useCloudSync({
             controller.signal.aborted ||
             (error instanceof Error && error.name === "AbortError")
           ) {
+            return;
+          }
+          if (error instanceof SyncConflictError) {
+            const localPage = pagesRef.current.find((p) => p.id === pageId);
+            if (localPage) {
+              void savePageVersionSnapshot(
+                {
+                  ...localPage,
+                  ...patch,
+                  blocks: patch.blocks ?? localPage.blocks,
+                  content_md: patch.content_md ?? localPage.content_md,
+                  title: patch.title ?? localPage.title,
+                },
+                "manual",
+                "Konflik sinkronisasi offline (edit lokal tersimpan)"
+              );
+            }
+            const serverPage = error.serverPage;
+            failedPatchesRef.current.delete(pageId);
+            serverUpdatedAtRef.current.set(pageId, serverPage.updated_at);
+            void upsertCachedPage(serverPage, { force: true });
+            const nextPages = pagesRef.current.map((p) =>
+              p.id === pageId ? serverPage : p
+            );
+            pagesRef.current = nextPages;
+            setPages(nextPages);
+            setSidePeekPage((prev) =>
+              prev && prev.id === pageId ? serverPage : prev
+            );
+            setErrorMessage(
+              `Konflik edit pada "${serverPage.title}": versi server terbaru dimuat. Editan lokal Anda disimpan di Riwayat Versi Lokal.`
+            );
             return;
           }
           failedPatchesRef.current.set(pageId, {
@@ -395,7 +457,7 @@ export function useCloudSync({
       inFlightCloudSavesRef.current.add(promise);
       return promise;
     },
-    []
+    [pagesRef, setErrorMessage, setPages, setSidePeekPage]
   );
 
   const retryFailedCloudSaves = useCallback(async () => {
@@ -488,10 +550,17 @@ export function useCloudSync({
 
     function handleOnline() {
       setIsOffline(false);
-      void retryFailedCloudSavesRef.current().finally(() => {
-        const isAdmin = authRoleRef.current === "admin";
-        void syncFromSupabase(isAdmin, !isAdmin);
-      });
+      void retryFailedCloudSavesRef.current()
+        .then(() => {
+          if (authRoleRef.current === "admin") {
+            return flushMediaOutboxRef.current();
+          }
+          return undefined;
+        })
+        .finally(() => {
+          const isAdmin = authRoleRef.current === "admin";
+          void syncFromSupabase(isAdmin, !isAdmin);
+        });
     }
     function handleOffline() {
       setIsOffline(true);
@@ -587,6 +656,64 @@ export function useCloudSync({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [saveState]);
 
+  const flushMediaOutbox = useCallback(async () => {
+    if (authRoleRef.current !== "admin") return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    const queuedCount = await countMediaOutboxItems();
+    setPendingMediaCount(queuedCount);
+    if (queuedCount === 0) return;
+
+    const { processMediaOutboxQueue } = await import(
+      "@/lib/storage/offlineMediaQueue"
+    );
+    const result = await processMediaOutboxQueue({
+      getPageById: (id) => pagesRef.current.find((p) => p.id === id) ?? null,
+      hydratePage: (id) => ensurePageContentLoaded(id),
+      onPageMediaSynced: (pageId, nextDoc, plainText) => {
+        const now = new Date().toISOString();
+        setPages((prev) => {
+          const next = prev.map((item) =>
+            item.id === pageId
+              ? { ...item, blocks: nextDoc, content_md: plainText, updated_at: now }
+              : item
+          );
+          saveOfflinePagesSnapshot(next);
+          return next;
+        });
+        scheduleCloudSync(pageId, { blocks: nextDoc, content_md: plainText });
+      },
+    });
+    const remaining = await countMediaOutboxItems();
+    setPendingMediaCount(remaining);
+    if (result.synced > 0) {
+      setSyncMessage(
+        `${result.synced} foto antrean offline berhasil diunggah ke Google Drive.`
+      );
+    }
+  }, [
+    authRoleRef,
+    ensurePageContentLoaded,
+    pagesRef,
+    scheduleCloudSync,
+    setPages,
+    setSyncMessage,
+  ]);
+
+  const flushMediaOutboxRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  flushMediaOutboxRef.current = flushMediaOutbox;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const refreshCount = () => {
+      void countMediaOutboxItems().then(setPendingMediaCount);
+    };
+    refreshCount();
+    window.addEventListener("cloudnote:media-outbox-changed", refreshCount);
+    return () => {
+      window.removeEventListener("cloudnote:media-outbox-changed", refreshCount);
+    };
+  }, []);
+
   return {
     status,
     setStatus,
@@ -594,6 +721,7 @@ export function useCloudSync({
     setSaveState,
     isOffline,
     syncing,
+    pendingMediaCount,
     loadingContentPageId,
     failedContentPageId,
     ensurePageContentLoaded,
@@ -601,5 +729,6 @@ export function useCloudSync({
     scheduleCloudSync,
     flushPendingCloudSync,
     retryFailedCloudSaves,
+    flushMediaOutbox,
   };
 }

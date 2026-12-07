@@ -1,6 +1,11 @@
 import Dexie, { type EntityTable } from "dexie";
+import {
+  MAX_VERSION_SNAPSHOTS_PER_PAGE,
+  migratePageSchema,
+} from "@/lib/schemaMigration";
 import type {
   DevicePreference,
+  MediaOutboxEntry,
   PageMark,
   PageVersionReason,
   PageVersionSnapshot,
@@ -14,6 +19,7 @@ class ShanzLocalDB extends Dexie {
   device_preferences!: EntityTable<DevicePreference, "key">;
   page_marks!: EntityTable<PageMark, "page_id">;
   page_versions!: EntityTable<PageVersionSnapshot, "id">;
+  media_outbox!: EntityTable<MediaOutboxEntry, "id">;
 
   constructor() {
     super("shanz_workspace_local");
@@ -38,6 +44,14 @@ class ShanzLocalDB extends Dexie {
       device_preferences: "key, updated_at",
       page_marks: "page_id, is_pinned, read_status, updated_at",
       page_versions: "id, page_id, created_at, [page_id+created_at]",
+    });
+    this.version(5).stores({
+      pages:
+        "id, parent_id, slug, position, is_published, deleted_at, updated_at, [parent_id+position], [is_published+deleted_at]",
+      device_preferences: "key, updated_at",
+      page_marks: "page_id, is_pinned, read_status, updated_at",
+      page_versions: "id, page_id, created_at, [page_id+created_at]",
+      media_outbox: "id, pageId, blockId, createdAt",
     });
   }
 }
@@ -104,16 +118,7 @@ function normalizePageMark(raw: Partial<PageMark> & { page_id: string }): PageMa
 }
 
 function normalizeCachedPage(page: WorkspacePage): WorkspacePage {
-  return {
-    ...page,
-    content_md: typeof page.content_md === "string" ? page.content_md : "",
-    position:
-      typeof page.position === "number" && Number.isFinite(page.position)
-        ? page.position
-        : 0,
-    is_published: Boolean(page.is_published),
-    deleted_at: typeof page.deleted_at === "string" ? page.deleted_at : null,
-  };
+  return migratePageSchema(page);
 }
 
 export async function getCachedPages(
@@ -140,7 +145,8 @@ export async function getCachedPageById(
   const db = getDb();
   if (!db) return null;
   try {
-    return (await db.pages.get(id)) ?? null;
+    const found = await db.pages.get(id);
+    return found ? migratePageSchema(found) : null;
   } catch {
     return null;
   }
@@ -503,6 +509,39 @@ export async function getPageVersionSnapshots(
   }
 }
 
+export async function pruneAllPageVersions(
+  maxPerPage = MAX_VERSION_SNAPSHOTS_PER_PAGE
+): Promise<number> {
+  const db = getDb();
+  if (!db) return 0;
+  try {
+    const all = await db.page_versions.toArray();
+    const byPage = new Map<string, PageVersionSnapshot[]>();
+    for (const snap of all) {
+      const list = byPage.get(snap.page_id);
+      if (list) {
+        list.push(snap);
+      } else {
+        byPage.set(snap.page_id, [snap]);
+      }
+    }
+    const toDelete: string[] = [];
+    for (const list of byPage.values()) {
+      if (list.length <= maxPerPage) continue;
+      list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+      for (const overflow of list.slice(maxPerPage)) {
+        toDelete.push(overflow.id);
+      }
+    }
+    if (toDelete.length > 0) {
+      await db.page_versions.bulkDelete(toDelete);
+    }
+    return toDelete.length;
+  } catch {
+    return 0;
+  }
+}
+
 export async function deletePageVersionSnapshot(
   snapshotId: string
 ): Promise<void> {
@@ -512,5 +551,73 @@ export async function deletePageVersionSnapshot(
     await db.page_versions.delete(snapshotId);
   } catch {
     // Ignore IndexedDB delete failures.
+  }
+}
+
+export async function enqueueMediaOutboxItem(
+  entry: MediaOutboxEntry
+): Promise<void> {
+  const db = getDb();
+  if (!db) {
+    throw new Error("IndexedDB tidak tersedia pada browser ini.");
+  }
+  await db.media_outbox.put(entry);
+}
+
+export async function getMediaOutboxItems(): Promise<MediaOutboxEntry[]> {
+  const db = getDb();
+  if (!db) return [];
+  try {
+    return await db.media_outbox.orderBy("createdAt").toArray();
+  } catch {
+    return [];
+  }
+}
+
+export async function getMediaOutboxItem(
+  id: string
+): Promise<MediaOutboxEntry | null> {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    return (await db.media_outbox.get(id)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function countMediaOutboxItems(): Promise<number> {
+  const db = getDb();
+  if (!db) return 0;
+  try {
+    return await db.media_outbox.count();
+  } catch {
+    return 0;
+  }
+}
+
+export async function incrementMediaOutboxRetry(id: string): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  try {
+    const existing = await db.media_outbox.get(id);
+    if (existing) {
+      await db.media_outbox.put({
+        ...existing,
+        retryCount: existing.retryCount + 1,
+      });
+    }
+  } catch {
+    // Ignore IndexedDB retry update errors.
+  }
+}
+
+export async function removeMediaOutboxItem(id: string): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  try {
+    await db.media_outbox.delete(id);
+  } catch {
+    // Ignore IndexedDB delete errors.
   }
 }

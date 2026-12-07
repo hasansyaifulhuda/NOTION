@@ -1,78 +1,27 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Component, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import type { AuthState } from "@/lib/auth";
 import type { ParsedBatchResult } from "@/lib/aiBatchParser";
 import {
   getFolderContentSections,
   getItemGroupSectionId,
+  getPageVisibility,
   isFolderPage,
 } from "@/lib/blocks";
 import type {
   AccessRole,
+  DevicePreference,
   FolderContentSection,
+  PageMark,
   PageVersionSnapshot,
   WorkspacePage,
 } from "@/types/workspace";
+import { ChunkErrorBoundary } from "@/components/ChunkErrorBoundary";
 import { TopPillToast } from "@/components/TopPillToast";
 
-const CHUNK_RELOAD_KEY = "cloudnote_chunk_reload_at";
-
-function isChunkLoadError(error: Error): boolean {
-  return (
-    error.name === "ChunkLoadError" ||
-    /loading chunk|chunkloaderror|failed to fetch dynamically imported module/i.test(
-      error.message
-    )
-  );
-}
-
-export class ChunkErrorBoundary extends Component<
-  { children: ReactNode },
-  { failed: boolean }
-> {
-  state = { failed: false };
-
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: Error): void {
-    if (typeof window === "undefined" || !isChunkLoadError(error)) return;
-    try {
-      const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
-      if (Date.now() - last > 15_000) {
-        window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
-        window.location.reload();
-      }
-    } catch {
-      // sessionStorage may be blocked in strict privacy contexts.
-    }
-  }
-
-  render(): ReactNode {
-    if (this.state.failed) {
-      return (
-        <div
-          role="alert"
-          className="my-4 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--text-primary)]"
-        >
-          <span>Versi aplikasi diperbarui atau modul gagal dimuat.</span>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
-          >
-            Muat Ulang
-          </button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
+export { ChunkErrorBoundary };
 
 const AdminLoginModal = dynamic(
   () => import("@/components/AdminLoginModal").then((m) => m.AdminLoginModal),
@@ -128,6 +77,15 @@ const VersionHistoryModal = dynamic(
     ),
   { ssr: false }
 );
+const PklReportModal = dynamic(
+  () =>
+    import("@/components/modals/PklReportModal").then((m) => m.PklReportModal),
+  { ssr: false }
+);
+const BackupModal = dynamic(
+  () => import("@/components/BackupModal").then((m) => m.BackupModal),
+  { ssr: false }
+);
 
 export type MaterialModalState =
   | { mode: "create"; kind: "file" | "folder"; parentId: string; isPublished: boolean }
@@ -162,6 +120,8 @@ interface WorkspaceModalsProps {
   folderBatchModalOpen: boolean;
   versionHistoryOpen: boolean;
   toolsModalOpen: boolean;
+  pklReportOpen: boolean;
+  backupModalOpen: boolean;
   transferProgress: {
     mode: "export" | "import";
     current: number;
@@ -193,6 +153,14 @@ interface WorkspaceModalsProps {
   onCloseVersionHistory: () => void;
   onRestoreVersion: (snapshot: PageVersionSnapshot) => Promise<void>;
   onCloseTools: () => void;
+  onClosePklReport: () => void;
+  onCloseBackupModal: () => void;
+  onRestoreBackupPages: (
+    pages: WorkspacePage[],
+    pageMarks?: PageMark[],
+    preferences?: DevicePreference[]
+  ) => Promise<void>;
+  onNotify: (msg: string) => void;
 }
 
 export function WorkspaceModals({
@@ -218,6 +186,8 @@ export function WorkspaceModals({
   folderBatchModalOpen,
   versionHistoryOpen,
   toolsModalOpen,
+  pklReportOpen,
+  backupModalOpen,
   transferProgress,
   syncMessage,
   onDismissSyncMessage,
@@ -244,6 +214,10 @@ export function WorkspaceModals({
   onCloseVersionHistory,
   onRestoreVersion,
   onCloseTools,
+  onClosePklReport,
+  onCloseBackupModal,
+  onRestoreBackupPages,
+  onNotify,
 }: WorkspaceModalsProps) {
   return (
     <>
@@ -323,6 +297,12 @@ export function WorkspaceModals({
               materialModal.mode === "edit"
                 ? getItemGroupSectionId(materialModal.page) ?? ""
                 : ""
+            }
+            isPublicContext={
+              materialModal.mode === "edit"
+                ? materialModal.page.is_published &&
+                  getPageVisibility(materialModal.page) === "public"
+                : materialModal.isPublished
             }
             onSubmit={onSubmitMaterialModal}
             onClose={onCloseMaterialModal}
@@ -407,6 +387,31 @@ export function WorkspaceModals({
               );
             }}
             onClose={onCloseTools}
+          />
+        )}
+
+        {pklReportOpen && (
+          <PklReportModal
+            open={pklReportOpen}
+            pages={pages}
+            activeFolderId={
+              activePage && activePageIsFolder
+                ? activePage.id
+                : activePage?.parent_id ?? null
+            }
+            onHydratePage={onHydratePage}
+            onNotify={onNotify}
+            onClose={onClosePklReport}
+          />
+        )}
+
+        {backupModalOpen && (
+          <BackupModal
+            open={backupModalOpen}
+            pages={pages}
+            activePage={activePage}
+            onRestorePages={onRestoreBackupPages}
+            onClose={onCloseBackupModal}
           />
         )}
       </ChunkErrorBoundary>

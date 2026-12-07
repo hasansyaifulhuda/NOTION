@@ -437,6 +437,189 @@ $$;
 revoke all on function public.verify_pin_and_fetch_pages(text, uuid, text, text) from public;
 grant execute on function public.verify_pin_and_fetch_pages(text, uuid, text, text) to anon, authenticated;
 
+-- Media access verification for /api/media/[fileId] (public or verified PIN unlock cookie).
+create or replace function public.check_media_file_access(
+  target_file_id text,
+  candidate_secrets jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_clean_id text := btrim(coalesce(target_file_id, ''));
+  v_row public.pages%rowtype;
+  v_has_private boolean := false;
+  v_has_pin boolean := false;
+  v_pin_root public.pages%rowtype;
+  v_secret_match boolean := false;
+begin
+  if v_clean_id !~ '^[a-zA-Z0-9_-]{8,128}$' then
+    return jsonb_build_object('allowed', false, 'scope', 'denied');
+  end if;
+
+  for v_row in
+    select p.*
+    from public.pages p
+    where p.deleted_at is null
+      and (
+        p.cover_url ilike '%' || v_clean_id || '%'
+        or p.icon ilike '%' || v_clean_id || '%'
+        or p.blocks::text ilike '%' || v_clean_id || '%'
+      )
+    limit 20
+  loop
+    with recursive chain as (
+      select a.*, 0 as depth
+      from public.pages a
+      where a.id = v_row.id
+      union all
+      select parent.*, c.depth + 1
+      from public.pages parent
+      join chain c on c.parent_id = parent.id
+      where c.depth < 32
+    )
+    select
+      exists(select 1 from chain where deleted_at is not null or visibility = 'private'),
+      exists(select 1 from chain where visibility = 'pin')
+    into v_has_private, v_has_pin;
+
+    if not v_has_private and not v_has_pin and v_row.is_published then
+      return jsonb_build_object('allowed', true, 'scope', 'public');
+    end if;
+
+    if not v_has_private and v_has_pin then
+      with recursive chain as (
+        select a.*, 0 as depth
+        from public.pages a
+        where a.id = v_row.id
+        union all
+        select parent.*, c.depth + 1
+        from public.pages parent
+        join chain c on c.parent_id = parent.id
+        where c.depth < 32
+      )
+      select * into v_pin_root
+      from chain
+      where visibility = 'pin' and pin_unlock_secret is not null
+      order by depth desc
+      limit 1;
+
+      if found and jsonb_typeof(candidate_secrets) = 'object' then
+        v_secret_match := coalesce(candidate_secrets ->> v_pin_root.id::text, '') = v_pin_root.pin_unlock_secret;
+        if v_secret_match then
+          return jsonb_build_object('allowed', true, 'scope', 'pin');
+        end if;
+      end if;
+    end if;
+  end loop;
+
+  return jsonb_build_object('allowed', false, 'scope', 'denied');
+end;
+$$;
+
+revoke all on function public.check_media_file_access(text, jsonb) from public;
+grant execute on function public.check_media_file_access(text, jsonb) to anon, authenticated;
+
+-- Persistent cross-isolate auth & PIN rate limiting (never directly readable/writable by anon).
+create table if not exists public._auth_rate_limits (
+  rl_key text primary key,
+  failures integer not null default 0,
+  locked_until timestamptz,
+  last_seen timestamptz not null default now()
+);
+
+alter table public._auth_rate_limits enable row level security;
+revoke all on public._auth_rate_limits from anon, authenticated;
+
+create or replace function public.check_rate_limit(target_key text)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_locked timestamptz;
+  v_rem integer := 0;
+begin
+  select locked_until into v_locked
+  from public._auth_rate_limits
+  where rl_key = target_key
+    and last_seen >= now() - interval '15 minutes';
+
+  if v_locked is not null and v_locked > now() then
+    v_rem := ceil(extract(epoch from (v_locked - now())))::integer;
+    return greatest(1, v_rem);
+  end if;
+  return 0;
+end;
+$$;
+
+create or replace function public.record_rate_limit_failure(target_key text)
+returns table (
+  failures integer,
+  cooldown_sec integer
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_failures integer := 1;
+  v_cooldown integer := 0;
+  v_locked timestamptz := null;
+begin
+  delete from public._auth_rate_limits where last_seen < now() - interval '1 hour';
+
+  insert into public._auth_rate_limits as r (rl_key, failures, locked_until, last_seen)
+  values (target_key, 1, null, now())
+  on conflict (rl_key) do update
+  set
+    failures = case
+      when r.last_seen < now() - interval '15 minutes' then 1
+      else r.failures + 1
+    end,
+    last_seen = now()
+  returning r.failures into v_failures;
+
+  if v_failures >= 5 then
+    -- Progressive lockout: 60s on 5th failure, doubling up to 900s (15 min).
+    v_cooldown := 60 * least(15, power(2, v_failures - 5)::integer);
+  elsif v_failures = 4 then
+    v_cooldown := 15;
+  elsif v_failures = 3 then
+    v_cooldown := 5;
+  end if;
+
+  if v_cooldown > 0 then
+    v_locked := now() + make_interval(secs => v_cooldown);
+    update public._auth_rate_limits set locked_until = v_locked where rl_key = target_key;
+  end if;
+
+  return query select v_failures, v_cooldown;
+end;
+$$;
+
+create or replace function public.clear_rate_limit(target_key text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public._auth_rate_limits where rl_key = target_key;
+end;
+$$;
+
+revoke all on function public.check_rate_limit(text) from public;
+grant execute on function public.check_rate_limit(text) to anon, authenticated;
+revoke all on function public.record_rate_limit_failure(text) from public;
+grant execute on function public.record_rate_limit_failure(text) to anon, authenticated;
+revoke all on function public.clear_rate_limit(text) from public;
+grant execute on function public.clear_rate_limit(text) to anon, authenticated;
+
 -- Migration for existing deployments (idempotent, preserves all data).
 -- Run this block in Supabase SQL Editor (and re-run the 3 PIN functions above if migrating an older DB):
 --   alter table public.pages add column if not exists visibility text not null default 'private';

@@ -8,6 +8,7 @@ import {
   Download,
   Eraser,
   FileDown,
+  FileText,
   History,
   LayoutTemplate,
   Link2,
@@ -57,6 +58,8 @@ interface PageDisplayMenuProps {
   onDuplicatePage?: () => void;
   onMoveToTrash?: () => void;
   onOpenStorageUsage?: () => void;
+  onOpenPklReport?: () => void;
+  onOpenBackup?: () => void;
   onOpenTrash: () => void;
   onResetLocalMarks: () => void;
 }
@@ -105,6 +108,8 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
   onDuplicatePage,
   onMoveToTrash,
   onOpenStorageUsage,
+  onOpenPklReport,
+  onOpenBackup,
   onOpenTrash,
   onResetLocalMarks,
 }: PageDisplayMenuProps) {
@@ -518,6 +523,30 @@ export const PageDisplayMenu = memo(function PageDisplayMenu({
               >
                 <Upload className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                 <span>Import / Restore Semua JSON</span>
+              </button>
+            )}
+
+            {role === "admin" && onOpenBackup && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAndClose(onOpenBackup)}
+                className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Backup &amp; Restore Drive</span>
+              </button>
+            )}
+
+            {role === "admin" && onOpenPklReport && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAndClose(onOpenPklReport)}
+                className="flex min-h-[40px] w-full items-center gap-2 rounded-[6px] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[38px]"
+              >
+                <FileText className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Ekspor Laporan PKL (.docx)</span>
               </button>
             )}
 

@@ -3,6 +3,7 @@ import {
   normalizeAndSanitizeUrl,
   sanitizeDriveFileId,
   sanitizeEditorBlock,
+  sanitizeEditorBlocksArray,
   sanitizeSafeUrl,
   sanitizeSvgMarkup,
   sanitizeTiptapDocument,
@@ -109,5 +110,18 @@ describe("sanitize security & integrity guards", () => {
     expect(sanitizedDoc.meta?.is_folder).toBe(true);
     expect(sanitizedDoc.meta?.visibility).toBe("pin");
     expect(sanitizedDoc.meta?.has_pin).toBe(true);
+
+    const oversizedTable = Array.from({ length: 150 }, () =>
+      Array.from({ length: 25 }, () => "x".repeat(4500))
+    );
+    const cleanedArray = sanitizeEditorBlocksArray([
+      { id: "t1", type: "table", rows: oversizedTable },
+      { id: "bad", type: "bookmark", url: "javascript:alert(1)" },
+    ]);
+    expect(cleanedArray).toHaveLength(2);
+    expect(cleanedArray[0]?.rows).toHaveLength(120);
+    expect(cleanedArray[0]?.rows?.[0]).toHaveLength(20);
+    expect(cleanedArray[0]?.rows?.[0]?.[0]).toHaveLength(4000);
+    expect(cleanedArray[1]?.url).toBe("");
   });
 });

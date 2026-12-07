@@ -1,5 +1,9 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { sanitizeTiptapDocument } from "@/lib/sanitize";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { migratePageSchema } from "@/lib/schemaMigration";
+import {
+  sanitizeEditorBlocksArray,
+  sanitizeTiptapDocument,
+} from "@/lib/sanitize";
 import type { PageMeta, PageVisibilityMode, WorkspacePage } from "@/types/workspace";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
@@ -159,14 +163,14 @@ export function isSupabaseConfigured(): boolean {
 }
 
 /**
- * Anonymous read-only client for public Guest queries.
- * Admin mutations and private draft reads always run server-side via `/api/pages`
- * using the HTTP-only signed session cookie so zero admin JWTs ever sit in localStorage.
+ * Lazy-loaded anonymous read-only client used only as fallback if the Edge-cached
+ * `/api/public/pages` endpoint is unreachable. Keeps `@supabase/supabase-js` out of `/` initial JS.
  */
-export function getSupabaseClient(): SupabaseClient | null {
+async function loadSupabaseClient(): Promise<SupabaseClient | null> {
   if (!isSupabaseConfigured()) return null;
 
   if (!supabaseInstance) {
+    const { createClient } = await import("@supabase/supabase-js");
     supabaseInstance = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
         persistSession: false,
@@ -178,9 +182,43 @@ export function getSupabaseClient(): SupabaseClient | null {
   return supabaseInstance;
 }
 
+async function fetchPublicPagesEndpoint<T>(
+  url: string,
+  signal?: AbortSignal
+): Promise<{ status: number; data: T | null }> {
+  const req = createTimeoutController(signal);
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      credentials: "omit",
+      signal: req.signal,
+    });
+    if (response.status === 404) {
+      return { status: 404, data: null };
+    }
+    if (!response.ok) {
+      throw new Error(`HTTP_${response.status}`);
+    }
+    const payload = (await response.json()) as T;
+    return { status: response.status, data: payload };
+  } finally {
+    req.cleanup();
+  }
+}
+
 function notifyAuthExpired(): void {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("cloudnote:auth-expired"));
+  }
+}
+
+export class SyncConflictError extends Error {
+  serverPage: WorkspacePage;
+  status = 409;
+  constructor(message: string, serverPage: WorkspacePage) {
+    super(message);
+    this.name = "SyncConflictError";
+    this.serverPage = serverPage;
   }
 }
 
@@ -211,6 +249,8 @@ async function callAdminPagesApi<T>(
 
       const payload = (await response.json().catch(() => ({}))) as T & {
         error?: string;
+        conflict?: boolean;
+        serverPage?: WorkspacePage;
       };
 
       if (response.status === 401) {
@@ -218,6 +258,14 @@ async function callAdminPagesApi<T>(
         throw new Error(
           payload.error ||
             "Sesi Admin tidak aktif atau sudah kedaluwarsa. Silakan masuk kembali."
+        );
+      }
+
+      if (response.status === 409 && payload.conflict && payload.serverPage) {
+        throw new SyncConflictError(
+          payload.error ||
+            "Konflik sinkronisasi: halaman telah diperbarui dari perangkat lain.",
+          payload.serverPage
         );
       }
 
@@ -268,10 +316,10 @@ export async function fetchRemotePages(
       "GET",
       "/api/pages?mode=all"
     );
-    return data.pages ?? [];
+    return (data.pages ?? []).map(migratePageSchema);
   }
 
-  const client = getSupabaseClient();
+  const client = await loadSupabaseClient();
   if (!client) {
     throw new Error("Koneksi Supabase belum dikonfigurasi pada environment.");
   }
@@ -294,10 +342,12 @@ export async function fetchRemotePages(
         }
         throw new Error(`Gagal memuat halaman dari Database: ${error.message}`);
       }
-      return ((data ?? []) as WorkspacePage[]).map((page) => ({
-        ...page,
-        content_loaded: true,
-      }));
+      return ((data ?? []) as WorkspacePage[]).map((page) =>
+        migratePageSchema({
+          ...page,
+          content_loaded: true,
+        })
+      );
     } finally {
       req.cleanup();
     }
@@ -307,6 +357,7 @@ export async function fetchRemotePages(
 /**
  * Fetches lightweight page/folder metadata without heavy blocks/content payloads
  * so Home and Folder directory views render immediately.
+ * Guest reads hit Edge-cached `/api/public/pages` first to reduce DB load.
  */
 export async function fetchRemotePageSummaries(
   includeDrafts: boolean
@@ -320,10 +371,23 @@ export async function fetchRemotePageSummaries(
       "GET",
       "/api/pages?mode=summaries"
     );
-    return data.pages ?? [];
+    return (data.pages ?? []).map(migratePageSchema);
   }
 
-  const client = getSupabaseClient();
+  try {
+    const edge = await withNetworkRetry(() =>
+      fetchPublicPagesEndpoint<{ pages?: WorkspacePage[] }>(
+        "/api/public/pages?mode=summaries"
+      )
+    );
+    if (edge.data?.pages) {
+      return edge.data.pages;
+    }
+  } catch {
+    // Fall back to direct anonymous Supabase query when Edge API is unavailable.
+  }
+
+  const client = await loadSupabaseClient();
   if (!client) {
     throw new Error("Koneksi Supabase belum dikonfigurasi pada environment.");
   }
@@ -379,7 +443,34 @@ export async function fetchRemotePageContent(
     return data.page ?? null;
   }
 
-  const client = getSupabaseClient();
+  try {
+    const edge = await withNetworkRetry(
+      () =>
+        fetchPublicPagesEndpoint<{
+          page?: Pick<WorkspacePage, "id" | "content_md" | "blocks" | "updated_at"> | null;
+        }>(`/api/public/pages?id=${encodeURIComponent(id)}`, signal),
+      signal
+    );
+    if (edge.status === 404) return null;
+    if (edge.data?.page) {
+      return {
+        id: edge.data.page.id,
+        content_md:
+          typeof edge.data.page.content_md === "string"
+            ? edge.data.page.content_md
+            : "",
+        blocks: edge.data.page.blocks,
+        updated_at: edge.data.page.updated_at,
+      };
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw error;
+    }
+    // Fall back to direct anonymous Supabase query below.
+  }
+
+  const client = await loadSupabaseClient();
   if (!client) return null;
 
   return withNetworkRetry(async () => {
@@ -481,11 +572,17 @@ export async function updateRemotePage(
       | "deleted_at"
     >
   >,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { expectedUpdatedAt?: string }
 ): Promise<WorkspacePage> {
   const safePatch =
-    patch.blocks !== undefined && !Array.isArray(patch.blocks)
-      ? { ...patch, blocks: sanitizeTiptapDocument(patch.blocks) }
+    patch.blocks !== undefined
+      ? {
+          ...patch,
+          blocks: Array.isArray(patch.blocks)
+            ? sanitizeEditorBlocksArray(patch.blocks)
+            : sanitizeTiptapDocument(patch.blocks),
+        }
       : patch;
 
   const result = await callAdminPagesApi<{ page: WorkspacePage }>(
@@ -494,6 +591,9 @@ export async function updateRemotePage(
       action: "update",
       id,
       patch: safePatch,
+      ...(options?.expectedUpdatedAt
+        ? { expected_updated_at: options.expectedUpdatedAt }
+        : {}),
     },
     signal
   );

@@ -68,8 +68,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const rlKey = getClientRateLimitKey(request, email);
-  const blockedSeconds = checkServerLoginRateLimit(rlKey);
+  const rlKey = getClientRateLimitKey(request, `login:${email}`);
+  const blockedSeconds = await checkServerLoginRateLimit(rlKey);
   if (blockedSeconds > 0) {
     return NextResponse.json(
       {
@@ -92,10 +92,10 @@ export async function POST(request: Request) {
   });
 
   if (error || !data.user || !data.session?.access_token) {
-    const result = recordServerLoginFailure(rlKey);
+    const result = await recordServerLoginFailure(rlKey);
     const msg =
       result.cooldownSec >= 60
-        ? "Email atau kata sandi tidak valid. Login ditahan sementara selama 60 detik."
+        ? `Email atau kata sandi tidak valid. Login ditahan sementara selama ${result.cooldownSec} detik.`
         : "Email atau kata sandi tidak valid.";
     return NextResponse.json(
       { error: msg },
@@ -111,14 +111,14 @@ export async function POST(request: Request) {
     data.session.access_token
   );
   if (!isAdmin) {
-    recordServerLoginFailure(rlKey);
+    await recordServerLoginFailure(rlKey);
     return NextResponse.json(
       { error: "Akun ini tidak terdaftar sebagai Admin di cloudnote." },
       { status: 403, headers: { "Cache-Control": "no-store" } }
     );
   }
 
-  clearServerLoginRateLimit(rlKey);
+  await clearServerLoginRateLimit(rlKey);
 
   const sessionPayload = buildNewSessionPayload({
     userId: data.user.id,

@@ -23,6 +23,7 @@ interface MaterialFormModalProps {
   initialIcon?: string | null;
   sections?: FolderContentSection[];
   initialSectionId?: string;
+  isPublicContext?: boolean;
   onSubmit: (title: string, icon: string | null, sectionId?: string) => void;
   onClose: () => void;
 }
@@ -68,6 +69,7 @@ export function MaterialFormModal({
   initialIcon,
   sections = [],
   initialSectionId = "",
+  isPublicContext = false,
   onSubmit,
   onClose,
 }: MaterialFormModalProps) {
@@ -133,8 +135,18 @@ export function MaterialFormModal({
     setUploadError(null);
     try {
       if (isGDriveConfigured()) {
-        const uploaded = await uploadMediaViaOAuth(file, undefined, `icon-${file.name}`);
-        setSelectedIcon(`url:https://lh3.googleusercontent.com/d/${uploaded.id}=w256`);
+        const makePublic = Boolean(isPublicContext);
+        const uploaded = await uploadMediaViaOAuth(
+          file,
+          undefined,
+          `icon-${file.name}`,
+          { makePublic }
+        );
+        setSelectedIcon(
+          makePublic
+            ? `url:https://lh3.googleusercontent.com/d/${uploaded.id}=w256`
+            : `url:${uploaded.previewUrl}`
+        );
       } else {
         const compact = await fileToCompactIconDataUrl(file);
         setSelectedIcon(compact);

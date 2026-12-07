@@ -11,8 +11,10 @@ import {
   ChevronRight,
   Download,
   FileDown,
+  FileText,
   Globe,
   Home,
+  ImageUp,
   KeyRound,
   Loader2,
   Lock,
@@ -61,6 +63,7 @@ interface WorkspaceHeaderProps {
   focusMode: boolean;
   isOffline: boolean;
   syncing: boolean;
+  pendingMediaCount?: number;
   saveState: SaveState;
   activePage: WorkspacePage | null;
   activePageIsFolder: boolean;
@@ -109,6 +112,8 @@ interface WorkspaceHeaderProps {
   onDuplicatePage?: () => void;
   onMoveToTrash?: () => void;
   onOpenStorageUsage?: () => void;
+  onOpenPklReport?: () => void;
+  onOpenBackup?: () => void;
   onResetLocalMarks: () => void;
 }
 
@@ -118,6 +123,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   focusMode,
   isOffline,
   syncing,
+  pendingMediaCount = 0,
   saveState,
   activePage,
   activePageIsFolder,
@@ -163,6 +169,8 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   onDuplicatePage,
   onMoveToTrash,
   onOpenStorageUsage,
+  onOpenPklReport,
+  onOpenBackup,
   onResetLocalMarks,
 }: WorkspaceHeaderProps) {
   const [exportOpen, setExportOpen] = useState(false);
@@ -340,6 +348,19 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
             <WifiOff className="h-3 w-3 shrink-0 text-[#F2994A]" strokeWidth={1.75} aria-hidden="true" />
             <span className="hidden sm:inline">Mode Offline</span>
           </span>
+        )}
+
+        {role === "admin" && pendingMediaCount > 0 && (
+          <button
+            type="button"
+            onClick={onSyncNow}
+            aria-label={`${pendingMediaCount} foto antrean offline menunggu upload ke Drive`}
+            title={`${pendingMediaCount} foto menunggu upload ke Google Drive. Klik untuk coba sync sekarang.`}
+            className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-[#cb912f]/45 bg-[#cb912f]/14 px-2 py-1 text-[11px] font-medium text-[#f5b942] transition-colors hover:bg-[#cb912f]/25 sm:mr-1 sm:px-2.5"
+          >
+            <ImageUp className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span>{pendingMediaCount} Foto</span>
+          </button>
         )}
 
         {role === "admin" && activePage && saveState !== "idle" && (
@@ -605,6 +626,20 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
                     <span>Export Clean PDF (Print)</span>
                   </button>
                 )}
+                {role === "admin" && onOpenPklReport && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setExportOpen(false);
+                      onOpenPklReport();
+                    }}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Ekspor Laporan PKL (.docx)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -663,6 +698,8 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
           onDuplicatePage={onDuplicatePage}
           onMoveToTrash={onMoveToTrash}
           onOpenStorageUsage={onOpenStorageUsage}
+          onOpenPklReport={onOpenPklReport}
+          onOpenBackup={onOpenBackup}
           onOpenTrash={onOpenTrash}
           onResetLocalMarks={onResetLocalMarks}
         />

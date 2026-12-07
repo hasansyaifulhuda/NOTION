@@ -30,6 +30,11 @@ import {
   normalizeBlockImages,
 } from "@/lib/blocks";
 import { sanitizeImageUrl } from "@/lib/sanitize";
+import {
+  extractLocalMediaId,
+  isLocalMediaUrl,
+  resolveLocalMediaObjectUrl,
+} from "@/lib/storage/offlineMediaQueue";
 import type {
   EditorBlock,
   ImageBlockItem,
@@ -74,6 +79,33 @@ function clampAspectRatio(width: number, height: number): number {
     return DEFAULT_ASPECT_RATIO;
   }
   return Math.max(0.25, Math.min(4.5, width / height));
+}
+
+function useResolvedImageSrc(primary: string): {
+  resolvedPrimary: string;
+  isQueuedLocal: boolean;
+} {
+  const localId = extractLocalMediaId(primary);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!localId) {
+      setBlobUrl(null);
+      return;
+    }
+    let active = true;
+    void resolveLocalMediaObjectUrl(localId).then((url) => {
+      if (active) setBlobUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [localId]);
+
+  return {
+    resolvedPrimary: localId ? blobUrl ?? "" : primary,
+    isQueuedLocal: isLocalMediaUrl(primary),
+  };
 }
 
 function getGridColumnsClass(mode: ImageGridMode): string {
@@ -121,7 +153,8 @@ function PhotoCard({
   onDeleteItem,
 }: PhotoCardProps) {
   const { primary, fallback } = buildDriveImageUrls(item.fileId, item.src);
-  const [imgSrc, setImgSrc] = useState(primary);
+  const { resolvedPrimary, isQueuedLocal } = useResolvedImageSrc(primary);
+  const [imgSrc, setImgSrc] = useState(resolvedPrimary);
   const [usedFallback, setUsedFallback] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -134,12 +167,12 @@ function PhotoCard({
   const imgRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
-    setImgSrc(primary);
+    setImgSrc(resolvedPrimary);
     setUsedFallback(false);
     setLoaded(false);
     setLoadError(false);
     setAspectRatio(DEFAULT_ASPECT_RATIO);
-  }, [primary, retryCount]);
+  }, [resolvedPrimary, retryCount]);
 
   useEffect(() => {
     const img = imgRef.current;
@@ -326,6 +359,17 @@ function PhotoCard({
             />
           )}
 
+          {isQueuedLocal && (
+            <span
+              role="status"
+              title="Foto disimpan lokal dan otomatis terunggah ke Google Drive saat online"
+              className="pointer-events-none absolute left-2 top-2 z-10 inline-flex items-center gap-1 rounded-full border border-[#cb912f]/50 bg-black/75 px-2 py-0.5 text-[10px] font-medium text-[#f5b942] backdrop-blur-xs"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[#f5b942]" aria-hidden="true" />
+              <span>Antrean Offline</span>
+            </span>
+          )}
+
           {/* Compact overlay controls on hover */}
           <div className="pointer-events-none absolute right-1.5 top-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/photo:opacity-100 focus-within:opacity-100">
             <button
@@ -510,6 +554,15 @@ export function ImageBlockView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightboxIdx, items.length]);
 
+  const activeLightboxItem =
+    lightboxIdx !== null ? items[lightboxIdx] ?? null : null;
+  const rawLightboxUrl = activeLightboxItem
+    ? buildDriveImageUrls(activeLightboxItem.fileId, activeLightboxItem.src).primary
+    : "";
+  const { resolvedPrimary: resolvedLightboxUrl } =
+    useResolvedImageSrc(rawLightboxUrl);
+  const activeLightboxUrl = activeLightboxItem ? resolvedLightboxUrl || null : null;
+
   if (items.length === 0) {
     return (
       <ImagePlaceholderBlock
@@ -596,12 +649,6 @@ export function ImageBlockView({
       : verticalAlign === "bottom"
         ? "items-end"
         : "items-start";
-
-  const activeLightboxItem =
-    lightboxIdx !== null ? items[lightboxIdx] ?? null : null;
-  const activeLightboxUrl = activeLightboxItem
-    ? buildDriveImageUrls(activeLightboxItem.fileId, activeLightboxItem.src).primary
-    : null;
 
   return (
     <figure
